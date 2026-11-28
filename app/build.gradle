@@ -11,8 +11,8 @@ android {
         applicationId "git.artdeell.dnbootstrap"
         minSdk 21
         targetSdk 36
-        versionCode 1
-        versionName "1.0"
+        versionCode 5
+        versionName "1.2.2-1.22.7"
 
         externalNativeBuild {
             cmake {
@@ -59,10 +59,8 @@ dependencies {
     implementation 'androidx.constraintlayout:constraintlayout:2.2.1'
     implementation 'androidx.annotation:annotation:1.9.1'
     implementation 'org.apache.commons:commons-compress:1.28.0'
-    implementation 'com.google.code.gson:gson:2.13.2'
-
     implementation 'com.github.MojoLauncher:alsoft-android-aar:f369161d5f'
-    implementation 'com.github.MojoLauncher:LTW:abd4672c6a'
+    // LTW abd4672c6a with shader compatibility fixes backported and Android
+    // thread-safety adjustments, provided by app/libs/ltw-release.aar below.
     implementation fileTree(dir: 'libs', include: ['*.jar', '*.aar'])
-    implementation 'androidx.recyclerview:recyclerview:1.4.0'
 }

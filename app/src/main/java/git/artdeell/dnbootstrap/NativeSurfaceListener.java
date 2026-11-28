@@ -7,7 +7,7 @@ public class NativeSurfaceListener implements SurfaceHolder.Callback {
 
     @Override
     public void surfaceChanged(SurfaceHolder surfaceHolder, int i, int i1, int i2) {
-
+        nativeSurfaceChanged(surfaceHolder.getSurface());
     }
 
     @Override
@@ -21,5 +21,6 @@ public class NativeSurfaceListener implements SurfaceHolder.Callback {
     }
 
     private static native void nativeSurfaceCreated(Surface surface);
+    private static native void nativeSurfaceChanged(Surface surface);
     private static native void nativeSurfaceDestroyed();
 }

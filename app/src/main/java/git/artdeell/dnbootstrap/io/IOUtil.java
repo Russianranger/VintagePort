@@ -7,11 +7,13 @@ import android.provider.OpenableColumns;
 
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.apache.commons.io.FileUtils;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.zip.GZIPInputStream;
 
@@ -50,10 +52,24 @@ public class IOUtil {
         return new File(componentDir, ".installed").exists();
     }
 
+    public static boolean checkComponentInstalled(File componentDir, String expectedVersion) {
+        File markFile = new File(componentDir, ".installed");
+        if(!markFile.exists()) return false;
+        try {
+            return expectedVersion.equals(FileUtils.readFileToString(markFile, StandardCharsets.UTF_8).trim());
+        }catch (IOException e) {
+            return false;
+        }
+    }
+
     public static void markComponentInstalled(File componentDir) throws IOException {
         File markFile = new File(componentDir, ".installed");
         if(markFile.exists()) return;
         if(!markFile.createNewFile()) throw new IOException("Failed to mark "+componentDir.getName()+ " as installed");
+    }
+
+    public static void markComponentInstalled(File componentDir, String version) throws IOException {
+        FileUtils.writeStringToFile(new File(componentDir, ".installed"), version, StandardCharsets.UTF_8);
     }
 
     public static long getFileSize(ContentResolver contentResolver, Uri uri) {

@@ -11,10 +11,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
-import android.view.LayoutInflater;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.SurfaceView;
-import android.view.View;
-import android.view.ViewGroup;
 import android.widget.Toast;
 
 import androidx.annotation.RequiresApi;
@@ -25,16 +24,14 @@ import java.io.InputStream;
 import git.artdeell.dnbootstrap.assets.AppDirs;
 import git.artdeell.dnbootstrap.glfw.GLFW;
 import git.artdeell.dnbootstrap.glfw.KeyCodes;
-import git.artdeell.dnbootstrap.input.ControlLayout;
 import git.artdeell.dnbootstrap.input.SoftInputCallback;
 import git.artdeell.dnbootstrap.input.TouchCharInput;
-import git.artdeell.dnbootstrap.input.editor.ControlEditorLayout;
-import git.artdeell.dnbootstrap.input.editor.LayoutEditorHost;
+import git.artdeell.dnbootstrap.input.TouchInputBridge;
 import git.artdeell.dnbootstrap.utils.InsetUtils;
 import git.artdeell.dnbootstrap.utils.Utils;
 import org.apache.commons.io.FileUtils;
 
-public class MainActivity extends Activity implements SoftInputCallback, LayoutEditorHost {
+public class MainActivity extends Activity implements SoftInputCallback {
     static {
         System.loadLibrary("glfw");
         GLFW.initialize();
@@ -42,8 +39,6 @@ public class MainActivity extends Activity implements SoftInputCallback, LayoutE
     }
 
     private TouchCharInput touchCharInput;
-    private ControlLayout controlLayout;
-    private View layoutEditor;
 
     private static boolean isRunning = false;
 
@@ -54,9 +49,9 @@ public class MainActivity extends Activity implements SoftInputCallback, LayoutE
         setContentView(R.layout.activity_main);
         SurfaceView surfaceView = findViewById(R.id.surface_view);
         touchCharInput = findViewById(R.id.touch_char_input);
-        controlLayout = findViewById(R.id.control_layout);
         InsetUtils.setInsetsMode(this, true, false);
         surfaceView.getHolder().addCallback(new NativeSurfaceListener());
+        TouchInputBridge.attach(this, surfaceView, touchCharInput);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerOnBackInvoked();
         }
@@ -86,33 +81,31 @@ public class MainActivity extends Activity implements SoftInputCallback, LayoutE
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(PRIORITY_DEFAULT, this::onBackPressed);
     }
 
-    @Override
-    public void openLayoutEditor() {
-        ViewGroup controlLayoutParent = (ViewGroup) controlLayout.getParent();
-        controlLayoutParent.removeView(controlLayout);
-        layoutEditor = LayoutInflater.from(this).inflate(R.layout.controls_editor, controlLayoutParent, false);
-        ControlEditorLayout editorLayout = layoutEditor.findViewById(R.id.control_layout_editor);
-        editorLayout.setEditorHost(this);
-        controlLayoutParent.addView(layoutEditor);
-    }
-
-    @Override
-    public void exitLayoutEditor() {
-        if(layoutEditor == null) return;
-        ViewGroup editorParent = (ViewGroup) layoutEditor.getParent();
-        editorParent.removeView(layoutEditor);
-        editorParent.addView(controlLayout);
-        controlLayout.loadAsync();
-        layoutEditor = null;
-    }
-
-
     public void kickstart() {
         try {
             DotnetStarter.kickstart(new AppDirs(getFilesDir()), new File(getApplicationInfo().nativeLibraryDir));
         }catch (Throwable t) {
             Utils.showErrorDialog(this, t, true);
         }
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        TouchInputBridge.dispatch(event);
+        return true;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int keyCode = event.getKeyCode();
+        if(keyCode >= KeyEvent.KEYCODE_F1 && keyCode <= KeyEvent.KEYCODE_F12) {
+            int action = event.getAction();
+            if(action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) {
+                GLFW.sendRawKeyEvent(keyCode, action == KeyEvent.ACTION_DOWN ? 1 : 0, event.getMetaState());
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @SuppressLint("GestureBackNavigation")

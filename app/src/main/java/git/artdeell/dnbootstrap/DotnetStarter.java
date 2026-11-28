@@ -24,7 +24,7 @@ public class DotnetStarter {
         File certsDir = findCertsDir();
 
         if(certsDir == null) throw new IOException("Cannot start: can't find HTTPS certificate directory");
-        File trueVsDir = new File(appDirs.vs, "vintagestory");
+        File trueVsDir = appDirs.getGameDirectory();
 
         try {
             Os.setenv("HOME", homeDir.getAbsolutePath(), true);

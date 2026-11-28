@@ -1,12 +1,6 @@
 package git.artdeell.dnbootstrap.glfw;
 
 public class KeyCodes {
-    public static final int SPECIAL_KEY_MOUSE_LEFT      = -1;
-    public static final int SPECIAL_KEY_MOUSE_RIGHT     = -2;
-    public static final int SPECIAL_KEY_MOUSE_MIDDLE    = -3;
-    public static final int SPECIAL_KEY_OPEN_KEYBOARD   = -4;
-    public static final int SPECIAL_KEY_OPEN_EDITOR     = -5;
-
     public static final int GLFW_KEY_NONE               = 0;
     public static final int GLFW_KEY_SPACE              = 32;
     public static final int GLFW_KEY_APOSTROPHE         = 39;  /* ' */

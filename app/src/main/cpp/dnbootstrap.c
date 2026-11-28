@@ -53,6 +53,10 @@ static int dnb_find_hostfxr(const char* dotnet_root, char_t path_buf[PATH_MAX]) 
 
 static void dnb_run_v2(void* hostfxr_ptr, const char* dotnetRoot) {
     hostfxr_main_startupinfo_fn main_startupinfo_fn = dlsym(hostfxr_ptr, "hostfxr_main_startupinfo");
+    if(main_startupinfo_fn == NULL) {
+        LOGE("Cannot find hostfxr_main_startupinfo: %s", dlerror());
+        return;
+    }
     //setenv("MONO_ENV_OPTIONS", "--trace=T:Vintagestory.Client.NoObf.ShaderProgramFinal", true);
     //setenv("MONO_ENV_OPTIONS", "--interpreter", true);
     setenv("LIBGL_EGL", "libEGL_angle.so", true);
@@ -61,7 +65,10 @@ static void dnb_run_v2(void* hostfxr_ptr, const char* dotnetRoot) {
     char appPath[PATH_MAX];
     snprintf(appPath, PATH_MAX, "%s/%s", dotnetRoot, "dotnet.dll");
 
-    const char* argv[] = { hostPath, "Vintagestory.dll" };
+    const char* gameAssembly = access("TouchController.dll", R_OK) == 0
+            ? "TouchController.dll"
+            : "Vintagestory.dll";
+    const char* argv[] = { hostPath, gameAssembly };
     const int argc = 2;
 
     LOGI("dotnetRoot: %s appPath: %s", dotnetRoot, appPath);
@@ -90,10 +97,17 @@ Java_git_artdeell_dnbootstrap_MainActivity_runDotnet(JNIEnv *env, jobject thiz,
     uint32_t result = dnb_find_hostfxr(dotnet_root, path_buf);
 
     if(result != 0) {
-        LOGI("Cannot find hostfxr: %x", result);
+        LOGE("Cannot find hostfxr: %x", result);
+        (*env)->ReleaseStringUTFChars(env, dotnetRoot, dotnet_root);
+        return;
     }
 
     void* hostfxr_ptr = dlopen(path_buf, RTLD_NOW);
+    if(hostfxr_ptr == NULL) {
+        LOGE("Cannot load hostfxr: %s", dlerror());
+        (*env)->ReleaseStringUTFChars(env, dotnetRoot, dotnet_root);
+        return;
+    }
 
     const char* vs_dir = (*env)->GetStringUTFChars(env, vsDir, NULL);
     chdir(vs_dir);

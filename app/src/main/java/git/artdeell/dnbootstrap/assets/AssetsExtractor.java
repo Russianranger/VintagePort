@@ -1,6 +1,7 @@
 package git.artdeell.dnbootstrap.assets;
 
 import android.content.Context;
+import android.content.res.AssetFileDescriptor;
 import android.content.res.AssetManager;
 import android.net.Uri;
 import android.util.Log;
@@ -60,16 +61,41 @@ public class AssetsExtractor implements Runnable, ReadCountInputStream.Callback 
         }
     }
 
+    private void extractTouchController(AssetManager assetManager, AppDirs appDirs) throws Exception {
+        File gameDir = appDirs.getGameDirectory();
+        FileUtils.deleteDirectory(new File(gameDir, "assets/touchcontroller"));
+        try(InputStream assetStream = assetManager.open("touchcontroller.tgz")) {
+            InputStream fileInputStream = new ReadCountInputStream(assetStream, this);
+            IOUtil.extractTarGzFile(fileInputStream, gameDir);
+        }
+        IOUtil.tryMkdirs(appDirs.touchController);
+        IOUtil.markComponentInstalled(appDirs.touchController, AppDirs.TOUCHCONTROLLER_VERSION);
+    }
+
+    private long getAssetSize(AssetManager assetManager, String assetName) {
+        try(AssetFileDescriptor descriptor = assetManager.openFd(assetName)) {
+            return descriptor.getLength();
+        }catch (IOException e) {
+            return 0;
+        }
+    }
+
     private void runCatching() throws Exception {
         AppDirs appDirs = new AppDirs(appContext.getFilesDir());
         AssetManager assetManager = appContext.getAssets();
         if(gameUri != null) FileUtils.deleteDirectory(appDirs.vs);
         FileUtils.deleteDirectory(appDirs.runtime);
         FileUtils.deleteDirectory(appDirs.fontconfig);
-        if(totalSize != -1) totalSize += 22673999 + 1137044; // TODO remove hardcoded size
+        if(totalSize != -1) {
+            totalSize += getAssetSize(assetManager, "dotnet-runtime.tgz")
+                    + getAssetSize(assetManager, "fontconfig.tgz")
+                    + getAssetSize(assetManager, "touchcontroller.tgz");
+        }
         if(gameUri != null) extractGame(appDirs);
         extractAppComponent(assetManager, "dotnet-runtime.tgz", appDirs.runtime);
+        IOUtil.markComponentInstalled(appDirs.runtime, AppDirs.DOTNET_RUNTIME_VERSION);
         extractAppComponent(assetManager, "fontconfig.tgz", appDirs.fontconfig);
+        extractTouchController(assetManager, appDirs);
         complete.set(true);
         callProgressCallback();
     }
