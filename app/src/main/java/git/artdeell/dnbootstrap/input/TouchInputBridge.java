@@ -21,6 +21,7 @@ public final class TouchInputBridge {
     private static WeakReference<View> surfaceRef = new WeakReference<>(null);
     private static WeakReference<TouchCharInput> charInputRef = new WeakReference<>(null);
     private static boolean metricsLogged = false;
+    private static MotionEvent heldTouch;
 
     private TouchInputBridge() {
     }
@@ -29,6 +30,14 @@ public final class TouchInputBridge {
         activityRef = new WeakReference<>(activity);
         surfaceRef = new WeakReference<>(surface);
         charInputRef = new WeakReference<>(charInput);
+    }
+
+    public static void cancelHeld() {
+        if (heldTouch == null) return;
+        MotionEvent cancel = MotionEvent.obtain(heldTouch);
+        cancel.setAction(MotionEvent.ACTION_CANCEL);
+        dispatch(cancel);
+        cancel.recycle();
     }
 
     public static void dispatch(MotionEvent event) {
@@ -48,6 +57,10 @@ public final class TouchInputBridge {
 
         int action = event.getActionMasked();
         int actionIndex = event.getActionIndex();
+        if (action != MotionEvent.ACTION_DOWN && heldTouch == null) return;
+        if (heldTouch != null) heldTouch.recycle();
+        heldTouch = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                ? null : MotionEvent.obtain(event);
         switch(action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
@@ -73,13 +86,13 @@ public final class TouchInputBridge {
     }
 
     private static void send(int type, MotionEvent event, int index, int width, int height, int[] surfaceLocation) {
-        float x = event.getRawX(index) - surfaceLocation[0];
-        float y = event.getRawY(index) - surfaceLocation[1];
+        float x = (event.getX(index) + event.getRawX() - event.getX()) - surfaceLocation[0];
+        float y = (event.getY(index) + event.getRawY() - event.getY()) - surfaceLocation[1];
         nativeTouchEvent(type, event.getPointerId(index), x, y, width, height);
     }
 
     @SuppressWarnings("unused") // Called from native code on the game thread
-    private static void showKeyboard() {
+    static void showKeyboard() {
         Activity activity = activityRef.get();
         TouchCharInput charInput = charInputRef.get();
         if(activity == null || charInput == null) return;

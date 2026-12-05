@@ -34,6 +34,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <string.h>
+#include <math.h>
 
 #include <jni.h>
 #include <android/input.h>
@@ -53,6 +54,7 @@
 #define GLFW_ANDROID_EVENT_TYPE_KEYBOARD_KEY 3
 #define GLFW_ANDROID_EVENT_TYPE_UNICODE_CHARS 4
 #define GLFW_ANDROID_EVENT_TYPE_SCROLL 5
+#define GLFW_ANDROID_EVENT_TYPE_PAD_MOVE 6
 
 #define VS_TOUCH_DOWN 0
 #define VS_TOUCH_MOVE 1
@@ -73,7 +75,12 @@ static pthread_mutex_t nwMutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t nwCond = PTHREAD_COND_INITIALIZER;
 static pthread_mutex_t touchMutex = PTHREAD_MUTEX_INITIALIZER;
 
-static int event_pipe[2];
+static int event_pipe[2] = {-1, -1};
+static _Atomic bool controllerOverlayHidden;
+static pthread_mutex_t padMotionMutex = PTHREAD_MUTEX_INITIALIZER;
+static double padDx, padDy;
+static bool padMoveQueued;
+static void vs_touch_cursor(double x, double y, bool relative);
 static _Atomic bool touchMousePassthrough = true;
 static _Atomic bool mouseGrabbed = false;
 static _Atomic int mousePointerId = -1;
@@ -259,6 +266,21 @@ static int translate_android_action_button(int32_t actionButton) {
 static void android_pump_event() {
     input_event_t event;
     read(event_pipe[0], &event, sizeof(event));
+    if (event.type == GLFW_ANDROID_EVENT_TYPE_PAD_MOVE) {
+        pthread_mutex_lock(&padMotionMutex);
+        double dx = padDx, dy = padDy;
+        padDx = padDy = 0;
+        padMoveQueued = false;
+        pthread_mutex_unlock(&padMotionMutex);
+        if (surfaceOwner != NULL) {
+            vs_touch_cursor(dx, dy, true);
+            // Deliver pointer motion before any click queued behind it for a crafting slot.
+            _glfw.android.xcursor = cursor_unscaled.x * surfaceOwner->android.width;
+            _glfw.android.ycursor = cursor_unscaled.y * surfaceOwner->android.height;
+            _glfwInputCursorPos(surfaceOwner, _glfw.android.xcursor, _glfw.android.ycursor);
+        }
+        return;
+    }
     if(surfaceOwner == NULL) return;
     switch (event.type) {
         case GLFW_ANDROID_EVENT_TYPE_EMPTY:
@@ -299,7 +321,7 @@ static void android_send_event(input_event_t *ev) {
 }
 
 static void process_flag_bits() {
-    if(update_flags == 0) return;
+    if(update_flags == 0 || surfaceOwner == NULL) return;
     input_event_t event = {
             .type = GLFW_ANDROID_EVENT_TYPE_EMPTY
     };
@@ -400,6 +422,7 @@ GLFWbool android_init_window(void) {
 void android_destroy_window(void) {
     close(event_pipe[0]);
     close(event_pipe[1]);
+    event_pipe[0] = event_pipe[1] = -1;
     // The surface callbacks can still arrive during activity shutdown.
     // Keep the process-global synchronization objects valid until process exit.
 }
@@ -1423,4 +1446,38 @@ void vsTouchShowKeyboard(void) {
         (*jni_tl.env)->ExceptionClear(jni_tl.env);
     }
     (*jni_tl.env)->DeleteLocalRef(jni_tl.env, bridgeClass);
+}
+
+JNIEXPORT void JNICALL
+Java_git_artdeell_dnbootstrap_input_GamepadInput_nativeSetControllerOverlay(
+        JNIEnv *env, jclass clazz, jboolean hidden) {
+    controllerOverlayHidden = hidden == JNI_TRUE;
+}
+
+__attribute((used, visibility("default")))
+int vsControllerOverlayHidden(void) {
+    return controllerOverlayHidden ? 1 : 0;
+}
+
+JNIEXPORT void JNICALL
+Java_git_artdeell_dnbootstrap_input_GamepadInput_nativeMove(
+        JNIEnv *env, jclass clazz, jdouble dx, jdouble dy) {
+    if (event_pipe[1] < 0) return;
+    pthread_mutex_lock(&padMotionMutex);
+    // Coalesce stick motion if the game is busy, without flooding the pipe from the UI.
+    padDx = fmax(-0.15, fmin(0.15, padDx + dx));
+    padDy = fmax(-0.15, fmin(0.15, padDy + dy));
+    bool enqueue = !padMoveQueued;
+    padMoveQueued = true;
+    pthread_mutex_unlock(&padMotionMutex);
+    if (enqueue) {
+        input_event_t event = { .type = GLFW_ANDROID_EVENT_TYPE_PAD_MOVE };
+        android_send_event(&event);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_git_artdeell_dnbootstrap_input_GamepadInput_nativeScroll(
+        JNIEnv *env, jclass clazz, jint amount) {
+    vsTouchScroll(0, amount);
 }

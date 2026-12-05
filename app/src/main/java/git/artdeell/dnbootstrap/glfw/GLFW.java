@@ -14,7 +14,7 @@ import git.artdeell.dnbootstrap.utils.Utils;
 public class GLFW {
     private static final Set<GrabListener> grabListeners = Collections.newSetFromMap(new WeakHashMap<>());
     private static WeakReference<CursorImplementor> cursorImpl;
-    private static boolean grabbing = false;
+    private static volatile boolean grabbing = false;
     private static GLFWCursor cursor;
     public static double cursorX, cursorY;
 

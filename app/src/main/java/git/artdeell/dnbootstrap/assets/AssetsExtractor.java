@@ -1,130 +1,97 @@
 package git.artdeell.dnbootstrap.assets;
 
 import android.content.Context;
-import android.content.res.AssetFileDescriptor;
-import android.content.res.AssetManager;
 import android.net.Uri;
-import android.util.Log;
 
 import org.apache.commons.io.FileUtils;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.ref.WeakReference;
-import java.util.concurrent.atomic.AtomicBoolean;
 
-import git.artdeell.dnbootstrap.utils.Utils;
 import git.artdeell.dnbootstrap.io.IOUtil;
 import git.artdeell.dnbootstrap.io.ReadCountInputStream;
+import git.artdeell.dnbootstrap.mods.ModStore;
 
-public class AssetsExtractor implements Runnable, ReadCountInputStream.Callback {
-    private final AtomicBoolean complete = new AtomicBoolean(false);
-    private long totalRead;
-    private WeakReference<ProgressCallback> callback;
-    private final Context appContext;
-    private final Uri gameUri;
-    private long totalSize;
+public final class AssetsExtractor {
+    private final Context context;
+    private final AppDirs dirs;
 
-    public AssetsExtractor(Context context, Uri gameUri, long gameSize) {
-        this.appContext = context;
-        this.gameUri = gameUri;
-        this.totalSize = gameSize;
+    public AssetsExtractor(Context context, AppDirs dirs) {
+        this.context = context.getApplicationContext();
+        this.dirs = dirs;
     }
 
-    public void setCallback(ProgressCallback activity) {
-        this.callback = new WeakReference<>(activity);
-    }
+    public void prepare(Uri archive, ReadCountInputStream.Callback progress) throws IOException {
+        try (ModStore.ProfileLock ignored = ModStore.lockProfile(dirs.home)) {
+            File previous = new File(dirs.base, "vs.previous");
+            if (previous.exists() && !dirs.vs.exists()) move(previous, dirs.vs);
+            if (archive == null && !dirs.isGameInstalled()) throw new IOException("Import the Linux client first.");
+            if (archive == null) GameBuild.inspect(dirs.getGameDirectory(), dirs.isPreview());
+            component("dotnet-runtime.tgz", dirs.runtime, AppDirs.DOTNET_RUNTIME_VERSION);
+            component("fontconfig.tgz", dirs.fontconfig, "1");
 
-    @Override
-    public void run() {
-        try {
-            runCatching();
-        }catch (Exception e) {
-            Log.i("AssetsExtractor", "Extraction failed", e);
+            if (archive != null) {
+                File stage = new File(dirs.base, "vs.import");
+                FileUtils.deleteDirectory(stage);
+                try {
+                    IOUtil.tryMkdirs(stage);
+                    try (InputStream input = context.getContentResolver().openInputStream(archive)) {
+                        if (input == null) throw new IOException("The selected archive could not be opened.");
+                        IOUtil.extractTarGzFile(new ReadCountInputStream(input, progress), stage);
+                    }
+                    File game = AppDirs.locateGame(stage);
+                    String version = GameBuild.inspect(game, dirs.isPreview());
+                    if (GameBuild.TOUCH_BUILD.equals(version)) installTouch(game);
+                    IOUtil.markComponentInstalled(stage, version);
+                    FileUtils.deleteDirectory(previous);
+                    if (dirs.vs.exists()) move(dirs.vs, previous);
+                    try {
+                        move(stage, dirs.vs);
+                    } catch (IOException failure) {
+                        if (previous.exists()) move(previous, dirs.vs);
+                        throw failure;
+                    }
+                    if (GameBuild.TOUCH_BUILD.equals(version)) markTouch();
+                    FileUtils.deleteDirectory(previous);
+                } finally {
+                    FileUtils.deleteQuietly(stage);
+                }
+            } else if (!dirs.isFullyInstalled() && dirs.needsTouch()) {
+                installTouch(dirs.getGameDirectory());
+                markTouch();
+            }
         }
     }
 
-    private void extractGame(AppDirs appDirs) throws IOException {
-        try(InputStream inputStream = appContext.getContentResolver().openInputStream(gameUri)) {
-            InputStream fileInputStream = new ReadCountInputStream(inputStream, this);
-            IOUtil.extractTarGzFile(fileInputStream, appDirs.vs);
-            IOUtil.markComponentInstalled(appDirs.vs);
+    private void component(String asset, File target, String version) throws IOException {
+        if (IOUtil.checkComponentInstalled(target, version)) return;
+        File staged = new File(dirs.base, target.getName() + ".import");
+        FileUtils.deleteDirectory(staged);
+        unpackAsset(asset, staged);
+        IOUtil.markComponentInstalled(staged, version);
+        FileUtils.deleteDirectory(target);
+        move(staged, target);
+    }
+
+    private void unpackAsset(String name, File target) throws IOException {
+        IOUtil.tryMkdirs(target);
+        try (InputStream stream = context.getAssets().open(name)) {
+            IOUtil.extractTarGzFile(stream, target);
         }
     }
 
-    private void extractAppComponent(AssetManager assetManager, String assetName, File outDir) throws Exception {
-        try(InputStream assetStream = assetManager.open(assetName)) {
-            InputStream fileInputStream = new ReadCountInputStream(assetStream, this);
-            IOUtil.extractTarGzFile(fileInputStream, outDir);
-            IOUtil.markComponentInstalled(outDir);
-        }
+    private void installTouch(File game) throws IOException {
+        FileUtils.deleteDirectory(new File(game, "assets/touchcontroller"));
+        unpackAsset("touchcontroller.tgz", game);
     }
 
-    private void extractTouchController(AssetManager assetManager, AppDirs appDirs) throws Exception {
-        File gameDir = appDirs.getGameDirectory();
-        FileUtils.deleteDirectory(new File(gameDir, "assets/touchcontroller"));
-        try(InputStream assetStream = assetManager.open("touchcontroller.tgz")) {
-            InputStream fileInputStream = new ReadCountInputStream(assetStream, this);
-            IOUtil.extractTarGzFile(fileInputStream, gameDir);
-        }
-        IOUtil.tryMkdirs(appDirs.touchController);
-        IOUtil.markComponentInstalled(appDirs.touchController, AppDirs.TOUCHCONTROLLER_VERSION);
+    private void markTouch() throws IOException {
+        IOUtil.tryMkdirs(dirs.touchController);
+        IOUtil.markComponentInstalled(dirs.touchController, AppDirs.TOUCHCONTROLLER_VERSION);
     }
 
-    private long getAssetSize(AssetManager assetManager, String assetName) {
-        try(AssetFileDescriptor descriptor = assetManager.openFd(assetName)) {
-            return descriptor.getLength();
-        }catch (IOException e) {
-            return 0;
-        }
-    }
-
-    private void runCatching() throws Exception {
-        AppDirs appDirs = new AppDirs(appContext.getFilesDir());
-        AssetManager assetManager = appContext.getAssets();
-        if(gameUri != null) FileUtils.deleteDirectory(appDirs.vs);
-        FileUtils.deleteDirectory(appDirs.runtime);
-        FileUtils.deleteDirectory(appDirs.fontconfig);
-        if(totalSize != -1) {
-            totalSize += getAssetSize(assetManager, "dotnet-runtime.tgz")
-                    + getAssetSize(assetManager, "fontconfig.tgz")
-                    + getAssetSize(assetManager, "touchcontroller.tgz");
-        }
-        if(gameUri != null) extractGame(appDirs);
-        extractAppComponent(assetManager, "dotnet-runtime.tgz", appDirs.runtime);
-        IOUtil.markComponentInstalled(appDirs.runtime, AppDirs.DOTNET_RUNTIME_VERSION);
-        extractAppComponent(assetManager, "fontconfig.tgz", appDirs.fontconfig);
-        extractTouchController(assetManager, appDirs);
-        complete.set(true);
-        callProgressCallback();
-    }
-
-    public double getProgress() {
-        return (double) totalRead / totalSize;
-    }
-
-    public boolean progressAvailable() {
-        return totalSize != -1;
-    }
-
-    public boolean progressComplete() {
-        return complete.get();
-    }
-
-    @Override
-    public void updateBytesRead(long bytesRead) {
-        if(totalSize == -1) return;
-        totalRead += bytesRead;
-        callProgressCallback();
-    }
-
-    private void callProgressCallback() {
-        ProgressCallback callback = Utils.getWeakReference(this.callback);
-        callback.onProgressChanged();
-    }
-
-    public interface ProgressCallback {
-        void onProgressChanged();
+    private static void move(File from, File to) throws IOException {
+        if (!from.renameTo(to)) throw new IOException("Could not move " + from.getName() + " to " + to.getName() + ".");
     }
 }

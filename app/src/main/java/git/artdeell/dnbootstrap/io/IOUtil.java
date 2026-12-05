@@ -34,11 +34,19 @@ public class IOUtil {
 
     public static void extractTarGzFile(InputStream inputStream, File targetDir) throws IOException {
         byte[] buffer = new byte[65535];
-        try(GZIPInputStream gzipInputStream = new GZIPInputStream(inputStream);
+        try(GZIPInputStream gzipInputStream = new GZIPInputStream(inputStream, buffer.length);
             TarArchiveInputStream tarStream = new TarArchiveInputStream(gzipInputStream)) {
+            String root = targetDir.getCanonicalPath();
             TarArchiveEntry entry;
             while((entry = tarStream.getNextEntry()) != null) {
                 File destination = new File(targetDir, entry.getName());
+                String path = destination.getCanonicalPath();
+                if (!path.equals(root) && !path.startsWith(root + File.separator)) {
+                    throw new IOException("Archive contains a path outside the installation.");
+                }
+                if (entry.isSymbolicLink() || entry.isLink() || (!entry.isDirectory() && !entry.isFile())) {
+                    throw new IOException("Unsupported archive entry: " + entry.getName());
+                }
                 if(entry.isDirectory()) tryMkdirs(destination);
                 else {
                     tryMkdirs(Objects.requireNonNull(destination.getParentFile()));

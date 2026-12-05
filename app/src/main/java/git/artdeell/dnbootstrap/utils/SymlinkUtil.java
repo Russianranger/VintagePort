@@ -22,15 +22,20 @@ public class SymlinkUtil {
 
         try {
             String link = Os.readlink(targetFile.getAbsolutePath());
-            if(new File(link).canRead()) return;
+            if(src.getAbsolutePath().equals(link) && src.isFile()) return;
         }catch (ErrnoException ignored) {}
 
-        boolean ignored = targetFile.delete();
-
+        if (!src.isFile()) throw new IOException("Missing packaged Android library: " + srcLib);
+        File temporary = new File(mGameLibDir, targetLib + ".android-link");
         try {
-            Os.symlink(src.getAbsolutePath(), targetFile.getAbsolutePath());
-        }catch (ErrnoException e) {
-            throw new IOException(e);
+            // replace the imported x86-64 library or an obsolete APK link atomically.
+            temporary.delete();
+            Os.symlink(src.getAbsolutePath(), temporary.getAbsolutePath());
+            Os.rename(temporary.getAbsolutePath(), targetFile.getAbsolutePath());
+        } catch (ErrnoException e) {
+            throw new IOException("Cannot link Android library " + targetLib, e);
+        } finally {
+            temporary.delete();
         }
     }
 }

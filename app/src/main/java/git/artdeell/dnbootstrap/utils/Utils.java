@@ -64,7 +64,7 @@ public class Utils {
      * @param share whether to open a "Share" or an "Open" dialog.
      */
     public static void openPath(Context context, File file, boolean share) {
-        Uri contentUri = DocumentsContract.buildDocumentUri(context.getString(R.string.storageProviderAuthorities), file.getAbsolutePath());
+        Uri contentUri = DocumentsContract.buildDocumentUri(context.getPackageName() + ".gamefiles", file.getAbsolutePath());
         String mimeType = getMimeType(file);
         Intent intent = new Intent();
         if(share) {

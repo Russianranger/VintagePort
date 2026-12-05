@@ -21,9 +21,14 @@
             </intent-filter>
         </activity>
 
-        <activity android:name=".MainActivity" android:exported="true"
-            android:configChanges="orientation|keyboardHidden"
-            android:screenOrientation="sensorLandscape">
+        <activity android:name=".MainActivity" android:exported="false"
+            android:process=":game" android:launchMode="singleTop"
+            android:configChanges="orientation|keyboardHidden|keyboard|navigation|screenSize|screenLayout"
+            android:screenOrientation="sensorLandscape" />
+
+        <activity android:name=".ControllerSettingsActivity" android:exported="false" />
+        <activity android:name=".DiagnosticsActivity" android:exported="false" />
+        <activity android:name=".ModManagerActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -37,7 +42,7 @@
 
         <provider
             android:name=".io.FolderProvider"
-            android:authorities="@string/storageProviderAuthorities"
+            android:authorities="${applicationId}.gamefiles"
             android:exported="true"
             android:grantUriPermissions="true"
             android:permission="android.permission.MANAGE_DOCUMENTS">

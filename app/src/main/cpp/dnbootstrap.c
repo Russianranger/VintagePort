@@ -23,7 +23,10 @@
 
 static void init_logger() {
 
-    int logfd = open("/data/data/git.artdeell.dnbootstrap/log.txt", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    const char *profile_home = getenv("HOME");
+    char log_path[PATH_MAX];
+    if (profile_home == NULL || snprintf(log_path, sizeof(log_path), "%s/vintageport-runtime.log", profile_home) >= (int) sizeof(log_path)) return;
+    int logfd = open(log_path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
     if(logfd == -1) {
         LOGI("Failed to set up logger: %s", strerror(errno));
         return;
@@ -51,11 +54,11 @@ static int dnb_find_hostfxr(const char* dotnet_root, char_t path_buf[PATH_MAX]) 
     return result;
 }
 
-static void dnb_run_v2(void* hostfxr_ptr, const char* dotnetRoot) {
+static int dnb_run_v2(void* hostfxr_ptr, const char* dotnetRoot, bool use_touch) {
     hostfxr_main_startupinfo_fn main_startupinfo_fn = dlsym(hostfxr_ptr, "hostfxr_main_startupinfo");
     if(main_startupinfo_fn == NULL) {
         LOGE("Cannot find hostfxr_main_startupinfo: %s", dlerror());
-        return;
+        return -1;
     }
     //setenv("MONO_ENV_OPTIONS", "--trace=T:Vintagestory.Client.NoObf.ShaderProgramFinal", true);
     //setenv("MONO_ENV_OPTIONS", "--interpreter", true);
@@ -65,7 +68,7 @@ static void dnb_run_v2(void* hostfxr_ptr, const char* dotnetRoot) {
     char appPath[PATH_MAX];
     snprintf(appPath, PATH_MAX, "%s/%s", dotnetRoot, "dotnet.dll");
 
-    const char* gameAssembly = access("TouchController.dll", R_OK) == 0
+    const char* gameAssembly = use_touch
             ? "TouchController.dll"
             : "Vintagestory.dll";
     const char* argv[] = { hostPath, gameAssembly };
@@ -75,6 +78,7 @@ static void dnb_run_v2(void* hostfxr_ptr, const char* dotnetRoot) {
     pthread_setname_np(pthread_self(), "dnb main thread");
     int rc = main_startupinfo_fn(argc, argv, hostPath, dotnetRoot, appPath);
     LOGI("hostfxr done: %x", rc);
+    return rc;
 }
 
 __attribute((used)) void dnb_main(JavaVM *vm, jobject instance) {
@@ -86,9 +90,9 @@ __attribute((used)) void dnb_main(JavaVM *vm, jobject instance) {
 
 }
 
-JNIEXPORT void JNICALL
+JNIEXPORT jint JNICALL
 Java_git_artdeell_dnbootstrap_MainActivity_runDotnet(JNIEnv *env, jobject thiz,
-                                                     jstring dotnetRoot, jstring vsDir) {
+                                                     jstring dotnetRoot, jstring vsDir, jboolean useTouch) {
 
     init_logger();
 
@@ -99,19 +103,21 @@ Java_git_artdeell_dnbootstrap_MainActivity_runDotnet(JNIEnv *env, jobject thiz,
     if(result != 0) {
         LOGE("Cannot find hostfxr: %x", result);
         (*env)->ReleaseStringUTFChars(env, dotnetRoot, dotnet_root);
-        return;
+        return -1;
     }
 
     void* hostfxr_ptr = dlopen(path_buf, RTLD_NOW);
     if(hostfxr_ptr == NULL) {
         LOGE("Cannot load hostfxr: %s", dlerror());
         (*env)->ReleaseStringUTFChars(env, dotnetRoot, dotnet_root);
-        return;
+        return -1;
     }
 
     const char* vs_dir = (*env)->GetStringUTFChars(env, vsDir, NULL);
-    chdir(vs_dir);
+    int changed_directory = chdir(vs_dir);
     (*env)->ReleaseStringUTFChars(env, vsDir, vs_dir);
 
-    dnb_run_v2(hostfxr_ptr, dotnet_root);
+    int status = changed_directory == 0 ? dnb_run_v2(hostfxr_ptr, dotnet_root, useTouch == JNI_TRUE) : -1;
+    (*env)->ReleaseStringUTFChars(env, dotnetRoot, dotnet_root);
+    return status;
 }

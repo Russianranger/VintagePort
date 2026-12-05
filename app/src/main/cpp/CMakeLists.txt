@@ -23,6 +23,10 @@ set(GLFW_BUILD_WAYLAND  OFF CACHE STRING "" FORCE)
 set(GLFW_BUILD_ANDROID  ON  CACHE STRING "" FORCE)
 
 add_subdirectory(glfw34)
+# The Android integration supplies its own window/input implementation.
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/glfw34/src/android_window.c"
+    TARGET_DIRECTORY glfw PROPERTIES HEADER_FILE_ONLY TRUE)
+target_sources(glfw PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/glfw34.android_window.c")
 include_directories(glfw34/include src/)
 
 ####################################################

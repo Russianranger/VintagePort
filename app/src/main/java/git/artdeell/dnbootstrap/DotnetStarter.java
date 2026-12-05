@@ -1,5 +1,9 @@
 package git.artdeell.dnbootstrap;
 
+import git.artdeell.dnbootstrap.io.IOUtil;
+import git.artdeell.dnbootstrap.assets.GameBuild;
+import git.artdeell.dnbootstrap.assets.ShaderCompatibility;
+import android.util.Log;
 import android.system.Os;
 
 import java.io.File;
@@ -20,11 +24,15 @@ public class DotnetStarter {
 
     public static void kickstart(AppDirs appDirs, File appNativeDir) throws IOException {
 
-        File homeDir = new File(appDirs.base, "home");
+        File homeDir = appDirs.home;
+        IOUtil.tryMkdirs(homeDir);
         File certsDir = findCertsDir();
 
         if(certsDir == null) throw new IOException("Cannot start: can't find HTTPS certificate directory");
         File trueVsDir = appDirs.getGameDirectory();
+        String version = GameBuild.inspect(trueVsDir, appDirs.isPreview());
+        int patched = ShaderCompatibility.apply(trueVsDir, version);
+        Log.i("VintagePort", "Starting " + version + " in " + appDirs.profile + ", shader files updated: " + patched);
 
         try {
             Os.setenv("HOME", homeDir.getAbsolutePath(), true);
@@ -41,7 +49,18 @@ public class DotnetStarter {
         symlinkUtil.symlinkLibrary("libopenal.so", "libopenal.so.1");
         symlinkUtil.symlinkLibrary("libcairo.so", "libcairo.so.2");
 
-        MainActivity.runDotnet(appDirs.runtime.getAbsolutePath(), trueVsDir.getAbsolutePath());
+        // The Linux client includes x86-64 binaries in Lib. Point those names at the Android ARM64 implementations.
+        SymlinkUtil gameLibraries = new SymlinkUtil(new File(trueVsDir, "Lib"), appNativeDir);
+        gameLibraries.symlinkLibrary("libglfw.so", "libglfw.so.3");
+        gameLibraries.symlinkLibrary("libopenal.so", "libopenal.so.1");
+        for (String name : new String[] {"libSkiaSharp.so", "libe_sqlite3.so", "libnanosvg.so", "libzstd.so"}) {
+            gameLibraries.symlinkLibrary(name, name);
+        }
+
+        int status = MainActivity.runDotnet(appDirs.runtime.getAbsolutePath(), trueVsDir.getAbsolutePath(),
+                GameBuild.TOUCH_BUILD.equals(version));
+        if (status != 0) throw new IOException("Game startup returned 0x" + Integer.toHexString(status)
+                + ". Export diagnostics from the launcher.");
         System.exit(0);
     }
 }

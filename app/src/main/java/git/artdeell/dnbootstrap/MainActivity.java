@@ -1,35 +1,33 @@
 package git.artdeell.dnbootstrap;
 
+import git.artdeell.dnbootstrap.mods.ModStore;
+import git.artdeell.dnbootstrap.assets.GameSession;
+import android.util.Log;
+import android.app.AlertDialog;
+import android.os.Process;
 import static android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.content.ContentResolver;
-import android.content.Intent;
-import android.database.Cursor;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.provider.OpenableColumns;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.SurfaceView;
-import android.widget.Toast;
 
 import androidx.annotation.RequiresApi;
 
 import java.io.File;
-import java.io.InputStream;
 
 import git.artdeell.dnbootstrap.assets.AppDirs;
 import git.artdeell.dnbootstrap.glfw.GLFW;
 import git.artdeell.dnbootstrap.glfw.KeyCodes;
+import git.artdeell.dnbootstrap.input.GamepadInput;
 import git.artdeell.dnbootstrap.input.SoftInputCallback;
 import git.artdeell.dnbootstrap.input.TouchCharInput;
 import git.artdeell.dnbootstrap.input.TouchInputBridge;
 import git.artdeell.dnbootstrap.utils.InsetUtils;
 import git.artdeell.dnbootstrap.utils.Utils;
-import org.apache.commons.io.FileUtils;
 
 public class MainActivity extends Activity implements SoftInputCallback {
     static {
@@ -39,6 +37,7 @@ public class MainActivity extends Activity implements SoftInputCallback {
     }
 
     private TouchCharInput touchCharInput;
+    private GamepadInput gamepad;
 
     private static boolean isRunning = false;
 
@@ -52,6 +51,8 @@ public class MainActivity extends Activity implements SoftInputCallback {
         InsetUtils.setInsetsMode(this, true, false);
         surfaceView.getHolder().addCallback(new NativeSurfaceListener());
         TouchInputBridge.attach(this, surfaceView, touchCharInput);
+        gamepad = new GamepadInput(this, surfaceView, findViewById(R.id.gamepad_cursor),
+                findViewById(R.id.gamepad_layer));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerOnBackInvoked();
         }
@@ -60,15 +61,6 @@ public class MainActivity extends Activity implements SoftInputCallback {
             new Thread(this::kickstart).start();
         }
 
-        // --- NEW: Handle Zip Install on startup ---
-        handleZipIntent(getIntent());
-    }
-
-    // --- NEW: Handle Zip Install if app is already running ---
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        handleZipIntent(intent);
     }
 
     @Override
@@ -83,20 +75,35 @@ public class MainActivity extends Activity implements SoftInputCallback {
 
     public void kickstart() {
         try {
-            DotnetStarter.kickstart(new AppDirs(getFilesDir()), new File(getApplicationInfo().nativeLibraryDir));
+            AppDirs profile = AppDirs.fromIntent(this, getIntent());
+            try (GameSession game =
+                         GameSession.start(getFilesDir(), profile.profile);
+                 ModStore.ProfileLock ignored =
+                         ModStore.lockProfile(profile.home)) {
+                DotnetStarter.kickstart(profile, new File(getApplicationInfo().nativeLibraryDir));
+            }
         }catch (Throwable t) {
-            Utils.showErrorDialog(this, t, true);
+            Log.e("VintagePort", "Game startup failed", t);
+            runOnUiThread(() -> new AlertDialog.Builder(this)
+                    .setTitle("Game stopped").setMessage(t.getMessage() == null ? t.toString() : t.getMessage())
+                    .setCancelable(false).setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                        finish();
+                        Process.killProcess(Process.myPid());
+                    }).show());
         }
     }
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
+        if (gamepad != null && (event.getActionMasked() == MotionEvent.ACTION_DOWN ||
+                event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN)) gamepad.touch();
         TouchInputBridge.dispatch(event);
         return true;
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (gamepad != null && gamepad.key(event)) return true;
         int keyCode = event.getKeyCode();
         if(keyCode >= KeyEvent.KEYCODE_F1 && keyCode <= KeyEvent.KEYCODE_F12) {
             int action = event.getAction();
@@ -115,66 +122,36 @@ public class MainActivity extends Activity implements SoftInputCallback {
         GLFW.sendKeyEvent(KeyCodes.GLFW_KEY_ESCAPE, 0, 0);
     }
 
-    public static native void runDotnet(String dotnetRoot, String vsDir);
+    public static native int runDotnet(String dotnetRoot, String vsDir, boolean useTouchBootstrap);
 
-    private void handleZipIntent(Intent intent) {
-        if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
-            Uri zipUri = intent.getData();
-            installMod(zipUri);
-        }
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (gamepad != null && gamepad.motion(event)) return true;
+        return super.dispatchGenericMotionEvent(event);
     }
 
-    private void installMod(Uri uri) {
-        new Thread(() -> {
-            try {
-                // 1. Construct the path you found
-                // Root is getFilesDir(), then we go into the Linux-style home structure
-                File modsDir = new File(getFilesDir(), "home/.config/VintagestoryData/Mods");
-
-                // 2. Create the directories if they don't exist (just in case)
-                if (!modsDir.exists()) {
-                    modsDir.mkdirs();
-                }
-
-                // 3. Copy the file
-                String fileName = getFileName(uri);
-                File destFile = new File(modsDir, fileName);
-
-                try (InputStream inputStream = getContentResolver().openInputStream(uri)) {
-                    FileUtils.copyInputStreamToFile(inputStream, destFile);
-                }
-
-                // 4. Success Message
-                runOnUiThread(() -> {
-                    Toast.makeText(this, "Mod Installed successfully!", Toast.LENGTH_SHORT).show();
-                });
-
-            } catch (Exception e) {
-                e.printStackTrace();
-                runOnUiThread(() -> {
-                    Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                });
-            }
-        }).start();
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (!focused && gamepad != null) gamepad.reset();
     }
 
-    private String getFileName(Uri uri) {
-        String result = null;
-        if (uri.getScheme().equals("content")) {
-            try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
-                if (cursor != null && cursor.moveToFirst()) {
-                    int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                    if (index >= 0) {
-                        result = cursor.getString(index);
-                    }
-                }
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-        }
-        if (result == null) {
-            result = "downloaded_mod.zip";
-        }
-        return result;
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (gamepad != null) gamepad.reloadBindings(this);
+    }
+
+    @Override
+    protected void onPause() {
+        if (gamepad != null) gamepad.reset();
+        TouchInputBridge.cancelHeld();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (gamepad != null) gamepad.close();
+        super.onDestroy();
     }
 }

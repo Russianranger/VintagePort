@@ -6,17 +6,19 @@ android {
     namespace 'git.artdeell.dnbootstrap'
 
     compileSdk = 36
+    ndkVersion "27.0.12077973"
 
     defaultConfig {
-        applicationId "git.artdeell.dnbootstrap"
+        applicationId "io.github.russianranger.vintageport"
         minSdk 21
         targetSdk 36
-        versionCode 5
-        versionName "1.2.2-1.22.7"
+        versionCode 6
+        versionName "0.3.0"
 
         externalNativeBuild {
             cmake {
                 cppFlags '-std=c++17'
+                arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
             }
         }
         ndk {
@@ -30,7 +32,7 @@ android {
     }
 
     androidResources {
-        noCompress += "gz"
+        noCompress += "tgz"
     }
 
     buildTypes {
@@ -55,6 +57,8 @@ android {
 }
 
 dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'com.vaadin.external.google:android-json:0.0.20131108.vaadin1'
     implementation 'androidx.appcompat:appcompat:1.7.1'
     implementation 'androidx.constraintlayout:constraintlayout:2.2.1'
     implementation 'androidx.annotation:annotation:1.9.1'

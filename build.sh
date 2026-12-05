@@ -9,7 +9,6 @@ if [[ ! -f "$GLFW_DIR/src/android_window.c" ]]; then
   echo "Error: the GLFW submodule is missing. Run 'git submodule update --init --recursive' first." >&2
   exit 1
 fi
-cp "$ROOT_DIR/app/src/main/cpp/glfw34.android_window.c" "$GLFW_DIR/src/android_window.c"
 
 if [[ -z ${JAVA_HOME:-} ]]; then
   if [[ -d "$VINTAGEPORT_WORK_DIR/tools/jdk-21.0.13.1+2" ]]; then

@@ -1,6 +1,9 @@
 package git.artdeell.dnbootstrap;
 
+import git.artdeell.dnbootstrap.mods.ModStore;
+import java.io.File;
 import android.app.ActivityManager;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.os.Bundle;
 import android.widget.Toast;
@@ -17,15 +20,22 @@ import git.artdeell.dnbootstrap.utils.Utils;
 
 public class ManageDataActivity extends AppCompatActivity {
 
+    private AppDirs dirs;
+
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        dirs = AppDirs.active(this);
+        setTitle(dirs.isPreview() ? "Preview storage" : "Stable storage");
         setContentView(R.layout.activity_manage_data);
         findViewById(R.id.manage_space_uninstall_game).setOnClickListener(v->performAction(this::uninstallGame));
         findViewById(R.id.manage_space_uninstall_components).setOnClickListener(v->performAction(this::uninstallComponents));
-        findViewById(R.id.manage_space_uninstall_everything).setOnClickListener(v->eraseAppData());
+        findViewById(R.id.manage_space_uninstall_everything).setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setMessage("Delete both profiles, including all saved worlds, mods and controller settings?")
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Delete all data", (dialog, which) -> eraseAppData()).show());
         findViewById(R.id.manage_space_open_data_directory).setOnClickListener(v->{
-            Utils.openPath(this, getFilesDir(), false);
+            Utils.openPath(this, dirs.base, false);
         });
     }
 
@@ -33,7 +43,7 @@ public class ManageDataActivity extends AppCompatActivity {
 
     private void performAction(UninstallAction action) {
         new Thread(()->{
-            try {
+            try (ModStore.ProfileLock ignored = ModStore.lockProfile(dirs.home)) {
                 action.performAction();
                 showDone();
             }catch (IOException e) {
@@ -43,14 +53,15 @@ public class ManageDataActivity extends AppCompatActivity {
     }
 
     private void uninstallGame() throws IOException {
-        FileUtils.deleteDirectory(new AppDirs(getFilesDir()).vs);
+        FileUtils.deleteDirectory(dirs.vs);
+        FileUtils.deleteDirectory(new File(dirs.base, "vs.previous"));
     }
 
     private void uninstallComponents() throws IOException {
-        AppDirs appDirs = new AppDirs(getFilesDir());
-        FileUtils.deleteDirectory(appDirs.vs);
-        FileUtils.deleteDirectory(appDirs.runtime);
-        FileUtils.deleteDirectory(appDirs.fontconfig);
+        uninstallGame();
+        FileUtils.deleteDirectory(dirs.runtime);
+        FileUtils.deleteDirectory(dirs.fontconfig);
+        FileUtils.deleteDirectory(dirs.touchController);
     }
 
     private void eraseAppData() {

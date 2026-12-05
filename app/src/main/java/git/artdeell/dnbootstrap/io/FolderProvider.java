@@ -133,7 +133,7 @@ public class FolderProvider extends DocumentsProvider {
     public boolean onCreate() {
         BASE_DIR = getContext().getFilesDir();
         mContentResolver = getContext().getContentResolver();
-        mStorageProviderAuthortiy = getContext().getString(R.string.storageProviderAuthorities);
+        mStorageProviderAuthortiy = getContext().getPackageName() + ".gamefiles";
         return true;
     }
 

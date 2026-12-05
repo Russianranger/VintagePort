@@ -1,0 +1,83 @@
+package git.artdeell.dnbootstrap;
+
+import git.artdeell.dnbootstrap.assets.ShaderCompatibility;
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+/** A bounded, offline export. Game settings can contain account credentials, so only
+ * rendering, startup and error messages from the known log files enter the report. */
+final class GraphicsReport {
+    private static final int SAMPLE = 256 * 1024;
+
+    static void write(ZipOutputStream zip, File home, File game, String summary) throws IOException {
+        File logs = new File(home, ".config/VintagestoryData/Logs");
+        List<String> markers = new ArrayList<>();
+        File[] versions = new File(game, "assets").listFiles((d, n) -> n.matches("version-[0-9][0-9A-Za-z.\\-]*\\.txt"));
+        if (versions != null) for (File file : versions) markers.add(file.getName());
+        Collections.sort(markers);
+        StringBuilder index = new StringBuilder(summary).append("Game version markers ").append(markers).append('\n');
+        File[] files = {
+                new File(game, ShaderCompatibility.REPORT_NAME), new File(home, "vintageport-runtime.log"),
+                new File(logs, "client-main.log"),
+                new File(logs, "client-debug.log"), new File(logs, "client-crash.txt"),
+                new File(logs, "server-main.log")
+        };
+        for (File file : files) {
+            if (!file.isFile()) continue;
+            index.append(file.getName()).append(" — ").append(file.length()).append(" bytes\n");
+            put(zip, file.getName(), extract(file));
+        }
+        put(zip, "device.txt", index.toString());
+    }
+
+    private static String extract(File file) throws IOException {
+        StringBuilder result = new StringBuilder();
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            long length = input.length();
+            int first = (int) Math.min(length, SAMPLE);
+            sample(input, first, result);
+            if (length > first) {
+                long start = Math.max(first, length - SAMPLE);
+                input.seek(start);
+                if (start > first) {
+                    input.readLine();
+                    result.append("[middle of log omitted]\n");
+                }
+                sample(input, (int) (length - input.getFilePointer()), result);
+            }
+        }
+        if (result.length() == 0) return "No matching graphics or startup messages in this log.\n";
+        return result.toString();
+    }
+
+    private static void sample(RandomAccessFile input, int bytes, StringBuilder result) throws IOException {
+        byte[] chunk = new byte[Math.min(bytes, SAMPLE)];
+        input.readFully(chunk);
+        for (String line : new String(chunk, StandardCharsets.UTF_8).split("\\r?\\n")) {
+            String s = line.toLowerCase(Locale.ROOT);
+            if (s.contains("token") || s.contains("password") || s.contains("sessionid") || s.contains("useruid")
+                    || s.contains("authorization") || s.contains("login") || s.contains("username")
+                    || s.contains("http://") || s.contains("https://") || s.contains("@")) continue;
+            if (s.contains("shader") || s.contains("renderer") || s.contains("opengl") || s.contains("vulkan")
+                    || s.contains("texture atlas") || s.contains("framebuffer") || s.contains("adreno")
+                    || s.contains("graphics") || s.contains("[error]") || s.contains("[fatal]")
+                    || s.contains("exception") || s.contains("hostfxr") || s.contains("vintageport")
+                    || s.contains("version:") || s.contains("[warning]") || s.contains("failed to"))
+                result.append(line, 0, Math.min(2048, line.length())).append('\n');
+        }
+    }
+
+    private static void put(ZipOutputStream zip, String name, String contents) throws IOException {
+        zip.putNextEntry(new ZipEntry(name));
+        zip.write(contents.getBytes(StandardCharsets.UTF_8));
+        zip.closeEntry();
+    }
+}

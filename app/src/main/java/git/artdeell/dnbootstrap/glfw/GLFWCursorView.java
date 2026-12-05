@@ -16,7 +16,7 @@ public class GLFWCursorView extends View implements CursorImplementor {
     private Drawable cursorDrawable;
     private final Rect cursorRect = new Rect();
     private final Paint customCursorPaint = new Paint();
-    private boolean noDraw = false;
+    private volatile boolean noDraw = false;
 
     public GLFWCursorView(Context context, AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
@@ -53,7 +53,7 @@ public class GLFWCursorView extends View implements CursorImplementor {
         canvas.translate((int)(GLFW.cursorX * getWidth()), (int)(GLFW.cursorY * getHeight()));
         GLFWCursor cursor = GLFW.getCursor();
         if(cursor == null) {
-            cursorDrawable.draw(canvas);
+            if(cursorDrawable != null) cursorDrawable.draw(canvas);
         }else {
             canvas.scale(1.15f, 1.15f);
             canvas.drawBitmap(cursor.bitmap, -cursor.hotX, -cursor.hotY, customCursorPaint);

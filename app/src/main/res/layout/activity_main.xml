@@ -17,8 +17,22 @@
         android:layout_height="match_parent"/>
 
     <git.artdeell.dnbootstrap.glfw.GLFWCursorView
+        android:id="@+id/gamepad_cursor"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:visibility="gone"/>
+
+    <TextView
+        android:id="@+id/gamepad_layer"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="12dp"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:background="#99000000"
+        android:textColor="#ffffff"
+        android:importantForAccessibility="no"
+        android:visibility="gone" />
 
 </FrameLayout>
