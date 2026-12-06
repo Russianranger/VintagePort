@@ -37,6 +37,15 @@ internal static class Bootstrap
         directory.IsAssembly = true;
         bridge.Body = new MethodBody(bridge);
         var early = bridge.Body.GetILProcessor();
+        // Run only at early game entry, after installing the dependency resolver.
+        // Use the client module's own core library types in the cross-assembly signature.
+        var assembly = AssemblyNameReference.Parse(typeof(VintagePort.MeshBootstrap).Assembly.FullName!);
+        module.AssemblyReferences.Add(assembly);
+        var helper = new TypeReference("VintagePort", "MeshBootstrap", module, assembly);
+        var prepare = new MethodReference("Prepare", module.TypeSystem.Void, helper);
+        prepare.Parameters.Add(new ParameterDefinition(module.TypeSystem.String));
+        early.Emit(OpCodes.Ldsfld, directory);
+        early.Emit(OpCodes.Call, prepare);
         early.Emit(OpCodes.Call, install);
         early.Emit(OpCodes.Ret);
 

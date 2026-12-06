@@ -25,7 +25,7 @@ public final class DiagnosticsActivity extends AppCompatActivity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        setTitle("Graphics diagnostics");
+        setTitle("Game diagnostics");
         dirs = AppDirs.fromIntent(this, getIntent());
         ActivityResultLauncher<String> destination = registerForActivityResult(
                 new ActivityResultContracts.CreateDocument("application/zip"), this::exportTo);
@@ -34,8 +34,9 @@ public final class DiagnosticsActivity extends AppCompatActivity {
         column.setOrientation(LinearLayout.VERTICAL);
         column.setPadding(pad, pad, pad, pad);
         message = new TextView(this);
-        message.setText("The report includes device and build information, graphics messages and startup errors for the "
-                + dirs.profile + " profile. Run the game once to include its logs.");
+        message.setText("The report includes frame times, game CPU use, thermal status, graphics messages and startup "
+                + "errors for the " + dirs.profile + " profile. Play for at least a minute before exporting. "
+                + "Save the report before starting another session.");
         column.addView(message);
         export = new Button(this);
         export.setText("Save diagnostic ZIP");

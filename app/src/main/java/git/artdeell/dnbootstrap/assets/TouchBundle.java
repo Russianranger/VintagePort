@@ -12,13 +12,15 @@ public final class TouchBundle {
 
     // Pinned to the output of tools/TouchOverlayPatch. The old bootstrap could replace the
     // renderer with a valid settings-only DLL while leaving the installation marker intact.
-    private static final String BOOTSTRAP = "341b912a053618b2647b8bd6ddc3ed302c288967c73c7a0015c174f90f9c6a7c";
-    private static final String RENDERER = "3cd1a3f139a26e8003f160e3bf0336336a2f7431a436d0f2ec0e929876302454";
-    private static final String[] FILES = {
-            "TouchController.dll", "Mods/TouchController.dll", "TouchController.VintagestoryLib.dll"
+    private static final String[][] FILES = {
+            {"TouchController.dll", "ba73340b2e379e9242931dcd04dec27b65d8851737cdee2e7268a2a37071b640"},
+            {"Mods/TouchController.dll", "ba73340b2e379e9242931dcd04dec27b65d8851737cdee2e7268a2a37071b640"},
+            {"TouchController.VintagestoryLib.dll", "066e09248a661803c2b92a357d64169776236fc056aae086b46aaec382fbd96e"},
+            {"TouchController.deps.json", "19a53c69d7bd6f86e6b6e1c62f8a5d9b7314ec6f0383964b6366505c0cdc3e6f"},
+            {"VintagePort.Mesh.dll", "adeacab1d39215549b38afeeec63083ada445920f37518d5059fcc8bec373a76"}
     };
 
-    /** Returns the first stale entry, or null if all three installed files match the APK. */
+    /** Returns the first stale entry, or null if all installed files match the APK. */
     public static String changedFile(File game) throws IOException {
         MessageDigest digest;
         try {
@@ -28,14 +30,15 @@ public final class TouchBundle {
         }
         byte[] buffer = new byte[65536];
         File root = game.getCanonicalFile();
-        for (String name : FILES) {
+        for (String[] entry : FILES) {
+            String name = entry[0];
             File file = new File(root, name);
             if (!file.isFile() || file.length() > 8 * 1024 * 1024 || !file.equals(file.getCanonicalFile())) return name;
             try (FileInputStream in = new FileInputStream(file)) {
                 int count;
                 while ((count = in.read(buffer)) != -1) digest.update(buffer, 0, count);
             }
-            String expected = name.equals("TouchController.VintagestoryLib.dll") ? RENDERER : BOOTSTRAP;
+            String expected = entry[1];
             byte[] bytes = digest.digest();
             for (int i = 0; i < bytes.length; i++) {
                 if (Character.forDigit((bytes[i] & 255) >>> 4, 16) != expected.charAt(2 * i) ||

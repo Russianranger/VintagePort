@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="MeshAccounting.cs" />
+    <ProjectReference Include="../MeshBootstrap/VintagePort.Mesh.csproj" />
     <PackageReference Include="Mono.Cecil" Version="0.11.6" />
   </ItemGroup>
 </Project>

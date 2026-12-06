@@ -38,6 +38,7 @@ public class MainActivity extends Activity implements SoftInputCallback {
 
     private TouchCharInput touchCharInput;
     private GamepadInput gamepad;
+    private PerformanceSampler sampler;
 
     private static boolean isRunning = false;
 
@@ -47,6 +48,7 @@ public class MainActivity extends Activity implements SoftInputCallback {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         SurfaceView surfaceView = findViewById(R.id.surface_view);
+        sampler = new PerformanceSampler(this);
         touchCharInput = findViewById(R.id.touch_char_input);
         InsetUtils.setInsetsMode(this, true, false);
         surfaceView.getHolder().addCallback(new NativeSurfaceListener());
@@ -82,7 +84,8 @@ public class MainActivity extends Activity implements SoftInputCallback {
                          ModStore.lockProfile(profile.home)) {
                 DotnetStarter.kickstart(profile, new File(getApplicationInfo().nativeLibraryDir),
                         getIntent().getBooleanExtra(AppDirs.EXTRA_TWO_SIDED, true),
-                        getIntent().getBooleanExtra(AppDirs.EXTRA_DEVICE_GLES, false));
+                        getIntent().getBooleanExtra(AppDirs.EXTRA_DEVICE_GLES, false),
+                        getIntent().getBooleanExtra(AppDirs.EXTRA_PERFORMANCE, true));
             }
         }catch (Throwable t) {
             Log.e("VintagePort", "Game startup failed", t);
@@ -141,11 +144,13 @@ public class MainActivity extends Activity implements SoftInputCallback {
     @Override
     protected void onResume() {
         super.onResume();
+        sampler.start();
         if (gamepad != null) gamepad.reloadBindings(this);
     }
 
     @Override
     protected void onPause() {
+        sampler.stop();
         if (gamepad != null) gamepad.reset();
         TouchInputBridge.cancelHeld();
         super.onPause();

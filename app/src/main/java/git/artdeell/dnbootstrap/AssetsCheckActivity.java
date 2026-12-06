@@ -43,7 +43,7 @@ public class AssetsCheckActivity extends AppCompatActivity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::refresh;
     private AppDirs dirs;
-    private CheckBox twoSided, deviceGles;
+    private CheckBox twoSided, deviceGles, performance;
     private String pickerProfile;
     private ActivityResultLauncher<String[]> picker;
 
@@ -62,6 +62,7 @@ public class AssetsCheckActivity extends AppCompatActivity {
                         .setPositiveButton("Import", (dialog, which) -> start(target, uri)).show();
             } else start(target, uri);
         });
+        performance = graphicsOption(R.id.performance_mode, AppDirs.EXTRA_PERFORMANCE, true);
         twoSided = graphicsOption(R.id.two_sided_blocks, AppDirs.EXTRA_TWO_SIDED, true);
         deviceGles = graphicsOption(R.id.device_gles, AppDirs.EXTRA_DEVICE_GLES, false);
         RadioGroup profiles = findViewById(R.id.profiles);
@@ -101,6 +102,7 @@ public class AssetsCheckActivity extends AppCompatActivity {
         Intent intent = new Intent(this, screen).putExtra(AppDirs.EXTRA_PROFILE, dirs.profile);
         // The game runs in its own process. Pass the selection made for this launch explicitly.
         if (screen == MainActivity.class) {
+            intent.putExtra(AppDirs.EXTRA_PERFORMANCE, !dirs.isPreview() && performance.isChecked());
             intent.putExtra(AppDirs.EXTRA_TWO_SIDED, twoSided.isChecked());
             intent.putExtra(AppDirs.EXTRA_DEVICE_GLES, !dirs.isPreview() && deviceGles.isChecked());
         }
@@ -158,6 +160,7 @@ public class AssetsCheckActivity extends AppCompatActivity {
         ProgressBar progress = findViewById(R.id.extraction_progress);
         progress.setVisibility(busy ? View.VISIBLE : View.GONE);
         TextView message = findViewById(R.id.assets_message);
+        performance.setVisibility(View.GONE);
         twoSided.setVisibility(View.GONE);
         deviceGles.setVisibility(View.GONE);
         if (busy) {
@@ -173,6 +176,7 @@ public class AssetsCheckActivity extends AppCompatActivity {
                 String version = GameBuild.version(dirs.getGameDirectory());
                 status = "Vintage Story " + version;
                 if (GameBuild.TOUCH_BUILD.equals(version)) {
+                    performance.setVisibility(View.VISIBLE);
                     twoSided.setVisibility(View.VISIBLE);
                     deviceGles.setVisibility(View.VISIBLE);
                 }

@@ -6,13 +6,16 @@ internal static class BlockFaces
 {
     private const string SourceSha256 = "F0DA61FE71A5FF49FF1D52FE0CA99D1B674B9D04FF94A6B987BBA1D5B17D6E46";
 
-    public static byte[] Patch(byte[] source)
+    public static byte[] Patch(byte[] source, string clientDirectory)
     {
         if (Convert.ToHexString(SHA256.HashData(source)) != SourceSha256)
             throw new InvalidDataException("Expected the exact VintagePort 1.22.7 settings companion.");
 
         using var original = new MemoryStream(source);
-        using var module = ModuleDefinition.ReadModule(original);
+        using var resolver = new DefaultAssemblyResolver();
+        resolver.AddSearchDirectory(clientDirectory);
+        resolver.AddSearchDirectory(Path.Combine(clientDirectory, "Lib"));
+        using var module = ModuleDefinition.ReadModule(original, new ReaderParameters { AssemblyResolver = resolver });
         var renderer = module.GetType("Vintagestory.Client.NoObf.ChunkRenderer");
         var platform = renderer.Fields.Single(f => f.Name == "platform");
         var render = renderer.Methods.Single(m => m.Name == "RenderOpaque" && m.Parameters.Count == 1);
@@ -45,6 +48,9 @@ internal static class BlockFaces
         enable.Operand = configure;
         var il = render.Body.GetILProcessor();
         il.InsertAfter(uses[1], il.Create(OpCodes.Call, CreateTopsoilProbe(renderer)));
+
+        ChunkUploads.Apply(module);
+        IdleWorkers.Apply(module);
 
         using var output = new MemoryStream();
         module.Write(output, new WriterParameters { DeterministicMvid = true, Timestamp = 0 });

@@ -54,7 +54,7 @@ public class TerrainUpgradeTest {
         IOUtil.markComponentInstalled(dirs.touchController, AppDirs.TOUCHCONTROLLER_VERSION);
         extractBundle(dirs);
         for (String name : new String[] {"TouchController.VintagestoryLib.dll",
-                "TouchController.dll", "Mods/TouchController.dll"}) {
+                "TouchController.dll", "Mods/TouchController.dll", "VintagePort.Mesh.dll", "TouchController.deps.json"}) {
             // Keep the same file size and a valid marker, as a mere existence check missed this bug.
             try (RandomAccessFile dll = new RandomAccessFile(new File(dirs.getGameDirectory(), name), "rw")) {
                 int first = dll.readUnsignedByte();

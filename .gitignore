@@ -3,3 +3,6 @@
 build/
 local.properties
 trabalho/
+
+tools/**/bin/
+tools/**/obj/

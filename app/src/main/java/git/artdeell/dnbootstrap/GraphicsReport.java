@@ -35,6 +35,10 @@ final class GraphicsReport {
                 index.append("VintagePort renderer verification unavailable\n");
             }
         }
+        StringBuilder performance = new StringBuilder(
+                "Swap intervals include game work and pacing. CPU 100% means one busy core.\n"
+                + "Thermal status -1 unavailable, 0 none, 1 light, 2 moderate, 3 severe, 4 critical, 5 emergency, 6 shutdown.\n"
+                + "Uptime is monotonic milliseconds. GPU completion timing depends on driver support.\n");
         File[] files = {
                 new File(game, ShaderCompatibility.REPORT_NAME), new File(home, "vintageport-runtime.log"),
                 new File(logs, "client-main.log"),
@@ -44,8 +48,18 @@ final class GraphicsReport {
         for (File file : files) {
             if (!file.isFile()) continue;
             index.append(file.getName()).append(" — ").append(file.length()).append(" bytes\n");
-            put(zip, file.getName(), extract(file));
+            String contents = extract(file);
+            put(zip, file.getName(), contents);
+            if (file.getName().equals("vintageport-runtime.log")) {
+                for (String line : contents.split("\n")) {
+                    if (line.startsWith("VintagePort frames ") || line.startsWith("VintagePort device ")
+                            || line.startsWith("VintagePort draws ") || line.startsWith("VintagePort mesh ")
+                            || line.startsWith("VintagePort performance ") || line.startsWith("[middle of log omitted]"))
+                        performance.append(line).append('\n');
+                }
+            }
         }
+        put(zip, "performance.txt", performance.toString());
         put(zip, "device.txt", index.toString());
     }
 

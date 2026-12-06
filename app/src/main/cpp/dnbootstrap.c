@@ -40,6 +40,16 @@ static void init_logger() {
 }
 
 
+// Match CLOCK_MONOTONIC used for the swap samples. CPU is process-wide,
+// including the local server. One fully occupied core is 100 percent.
+JNIEXPORT void JNICALL
+Java_git_artdeell_dnbootstrap_PerformanceSampler_record(JNIEnv *env, jclass clazz,
+            jlong uptime, jlong interval, jlong cpu, jint thermal) {
+    if (interval <= 0 || cpu < 0) return;
+    printf("VintagePort device uptimeMs=%lld intervalMs=%lld cpuMs=%lld cpuPct=%.1f thermalStatus=%d\n",
+           (long long)uptime, (long long)interval, (long long)cpu, 100.0 * cpu / interval, thermal);
+}
+
 static int dnb_find_hostfxr(const char* dotnet_root, char_t path_buf[PATH_MAX]) {
     struct get_hostfxr_parameters parameters = {
             .assembly_path = NULL,
@@ -65,6 +75,8 @@ static int dnb_run_v2(void* hostfxr_ptr, const char* dotnetRoot, bool use_touch)
     // DotnetStarter selects EGL before entering the runtime. Retain ANGLE as the default.
     setenv("LIBGL_EGL", "libEGL_angle.so", 0);
     printf("VintagePort requested EGL driver: %s\n", getenv("LIBGL_EGL"));
+    const char *stock = getenv("VINTAGEPORT_STOCK_PACING");
+    printf("VintagePort performance mode=%s\n", stock && strcmp(stock, "0") == 0 ? "on" : "off");
     char hostPath[PATH_MAX];
     snprintf(hostPath, PATH_MAX, "%s/%s", dotnetRoot, "dotnet");
     char appPath[PATH_MAX];

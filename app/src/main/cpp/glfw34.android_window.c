@@ -27,6 +27,13 @@
 
 #include "internal.h"
 #include "android_egl_context_hook.h"
+#include "vp_frame_timestamps.h"
+#ifdef VP_TERRAIN_DRAW
+#include "terrain_draw.h"
+#endif
+
+#include <time.h>
+#include <errno.h>
 
 #include <stdlib.h>
 
@@ -68,7 +75,10 @@
 static _GLFWwindow *surfaceOwner = NULL;
 static _Atomic GLFWbool surfaceDestroyed = true;
 static _Atomic GLFWbool surfaceGeometryDirty = false;
+// nwMutex protects the callback's reference and the separate reference held
+// while EGL uses the window. ANativeWindow_fromSurface already acquires one.
 static struct ANativeWindow* nativeWindow = NULL;
+static struct ANativeWindow* boundWindow = NULL;
 static _Atomic uint32_t update_flags;
 
 static pthread_mutex_t nwMutex = PTHREAD_MUTEX_INITIALIZER;
@@ -431,6 +441,85 @@ void android_destroy_window(void) {
 //////                       GLFW platform API                      //////
 //////////////////////////////////////////////////////////////////////////
 
+// Only the presentation window gets a limiter. Preserve GLFW's EGL function,
+// including its current-context checks, Android surface switch and real swap.
+static void (*swapEGL)(_GLFWwindow *);
+static bool stockPacing;
+static int64_t frameDeadline, lastPacingWait, retrySurfaceAt;
+static unsigned failedBinds;
+static VpFrameStats frameStats;
+static VpTimestampProbe timestamps;
+
+static int64_t monotonicNs(void)
+{
+    struct timespec time;
+    clock_gettime(CLOCK_MONOTONIC, &time);
+    return (int64_t)time.tv_sec * 1000000000 + time.tv_nsec;
+}
+
+static void reportFrames(VpFrameStats *s)
+{
+    qsort(s->intervals, s->count, sizeof(s->intervals[0]), vpCompareInterval);
+    char tail[32] = "unavailable";
+    if (s->gpuSamples)
+        snprintf(tail, sizeof(tail), "%.3f", s->gpuTailNs / 1e6 / s->gpuSamples);
+    printf("VintagePort frames mode=%s frames=%u seconds=%.3f fps=%.2f p95Ms=%.3f p99Ms=%.3f "
+           "overBudget=%u over25ms=%u swapMs=%.3f pacingMs=%.3f rebinds=%u gpuTailMs=%s gpuSamples=%u uptimeMs=%" PRId64 "\n",
+           stockPacing ? "stock" : "60", s->count, (s->last - s->start) / 1e9,
+           s->count * 1e9 / (s->last - s->start), vpPercentileMs(s, 95), vpPercentileMs(s, 99),
+           s->overBudget, s->over25ms, s->swapNs / 1e6 / s->count, s->waitNs / 1e6 / s->count,
+           s->rebinds, tail, s->gpuSamples, s->last / 1000000);
+    int64_t last = s->last;
+    *s = (VpFrameStats){ .start = last, .last = last };
+}
+
+static bool hasWindowSurface(_GLFWwindow *window)
+{
+    return window->android.mode == GLFW_ANDROID_WINDOW_MODE_SURFACE &&
+           window->context.egl.surface != EGL_NO_SURFACE && !surfaceDestroyed;
+}
+
+static void swapPresentation(_GLFWwindow *window)
+{
+    if (hasWindowSurface(window) && !surfaceGeometryDirty)
+        vpProbeFrame(&timestamps, &frameStats, _glfw.egl.display, window->context.egl.surface);
+
+    int64_t before = monotonicNs();
+    swapEGL(window);
+    int64_t end = monotonicNs();
+    bool visible = hasWindowSurface(window);
+    if (visible) {
+        if (vpRecordFrame(&frameStats, end, end - before, lastPacingWait))
+            reportFrames(&frameStats);
+        if (stockPacing) return;
+    } else if (window->android.mode == GLFW_ANDROID_WINDOW_MODE_SURFACE) {
+        // The UI requested teardown during the swap. Let it finish promptly.
+        return;
+    }
+
+    // EGL has already acknowledged any surface teardown. A pbuffer has no
+    // display backpressure, so limit it to 20 Hz while letting the game tick.
+    frameDeadline = vpNextDeadline(frameDeadline, end, visible ? VP_FRAME_NS : VP_BACKGROUND_NS);
+    lastPacingWait = 0;
+    int64_t now = monotonicNs();
+    if (frameDeadline - now > 250000) {
+        struct timespec target = { .tv_sec = frameDeadline / 1000000000,
+                                   .tv_nsec = frameDeadline % 1000000000 };
+        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &target, NULL) == EINTR) {}
+        lastPacingWait = monotonicNs() - now;
+    }
+}
+
+static void releaseBoundWindow(void)
+{
+    pthread_mutex_lock(&nwMutex);
+    ANativeWindow *old = boundWindow;
+    boundWindow = NULL;
+    pthread_cond_broadcast(&nwCond);
+    pthread_mutex_unlock(&nwMutex);
+    if (old) ANativeWindow_release(old);
+}
+
 GLFWbool _glfwCreateWindowAndroid(_GLFWwindow* window,
                                const _GLFWwndconfig* wndconfig,
                                const _GLFWctxconfig* ctxconfig,
@@ -455,6 +544,16 @@ GLFWbool _glfwCreateWindowAndroid(_GLFWwindow* window,
                 return GLFW_FALSE;
             if (!_glfwCreateContextEGL(window, ctxconfig, fbconfig))
                 return GLFW_FALSE;
+#ifdef VP_TERRAIN_DRAW
+            vpInstallDrawHooks(window);
+#endif
+            if (window == surfaceOwner) {
+                const char *stock = getenv("VINTAGEPORT_STOCK_PACING");
+                stockPacing = stock && !strcmp(stock, "1");
+                retrySurfaceAt = failedBinds = 0;
+                swapEGL = window->context.swapBuffers;
+                window->context.swapBuffers = swapPresentation;
+            }
         }
 
         if (!_glfwRefreshContextAttribs(window, ctxconfig))
@@ -496,6 +595,10 @@ void _glfwDestroyWindowAndroid(_GLFWwindow* window)
 
     if (window->context.destroy)
         window->context.destroy(window);
+    if (window == surfaceOwner) {
+        releaseBoundWindow();
+        surfaceOwner = NULL;
+    }
 }
 
 void _glfwSetWindowTitleAndroid(_GLFWwindow* window, const char* title)
@@ -570,11 +673,10 @@ void _glfwGetWindowSizeAndroid(_GLFWwindow* window, int* width, int* height)
         *height = window->android.height;
 }
 
-void _glfwSetWindowSizeAndroid(_GLFWwindow* window, int width, int height)
+// Android owns the physical framebuffer size even for fullscreen windows.
+// Callbacks run on the render thread, outside the native-window mutex.
+static void notifyNativeSize(_GLFWwindow* window, int width, int height)
 {
-    if (window->monitor)
-        return;
-
     if (window->android.width != width || window->android.height != height)
     {
         window->android.width = width;
@@ -583,6 +685,11 @@ void _glfwSetWindowSizeAndroid(_GLFWwindow* window, int width, int height)
         _glfwInputWindowDamage(window);
         _glfwInputWindowSize(window, width, height);
     }
+}
+
+void _glfwSetWindowSizeAndroid(_GLFWwindow* window, int width, int height)
+{
+    if (!window->monitor) notifyNativeSize(window, width, height);
 }
 
 void _glfwSetWindowSizeLimitsAndroid(_GLFWwindow* window,
@@ -933,83 +1040,115 @@ EGLNativeWindowType _glfwGetEGLNativeWindowAndroid(_GLFWwindow* window)
 
 // Select a new EGLSurface
 EGLSurface _glfwManageEglSurfaceAndroid(_GLFWwindow* window) {
-    int wantedMode = GLFW_ANDROID_WINDOW_MODE_UNDEFINED;
-    if(window != surfaceOwner || surfaceDestroyed) wantedMode = GLFW_ANDROID_WINDOW_MODE_PBUFFER;
-    else wantedMode = GLFW_ANDROID_WINDOW_MODE_SURFACE;
-
-    if(window->android.mode != wantedMode) {
-        EGLSurface oldSurface = window->context.egl.surface;
-
-        eglMakeCurrent(_glfw.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-        if(oldSurface != EGL_NO_SURFACE) {
-            eglDestroySurface(_glfw.egl.display, oldSurface);
-        }
-
-        if(window->android.mode == GLFW_ANDROID_WINDOW_MODE_SURFACE) {
-            pthread_mutex_lock(&nwMutex);
-            pthread_cond_broadcast(&nwCond);
+    ANativeWindow *target = NULL, *retired = NULL;
+    bool replace = false;
+    if (window == surfaceOwner) {
+        pthread_mutex_lock(&nwMutex);
+        if (surfaceGeometryDirty) {
+            retrySurfaceAt = failedBinds = 0;
+        } else if (failedBinds && (!retrySurfaceAt || monotonicNs() < retrySurfaceAt)) {
+            // Explicit MakeCurrent calls must respect the same backoff as swaps.
             pthread_mutex_unlock(&nwMutex);
+            return window->context.egl.surface;
         }
-    } else {
+        target = nativeWindow;
+        if (target && target != boundWindow) {
+            // Keep the old reference until its EGL surface has been destroyed.
+            ANativeWindow_acquire(target);
+            retired = boundWindow;
+            boundWindow = target;
+            replace = true;
+        }
+        if (replace || !target) surfaceGeometryDirty = false;
+        pthread_mutex_unlock(&nwMutex);
+    }
+    int wantedMode = target ? GLFW_ANDROID_WINDOW_MODE_SURFACE : GLFW_ANDROID_WINDOW_MODE_PBUFFER;
+    if (!replace && window->android.mode == wantedMode && window->context.egl.surface != EGL_NO_SURFACE)
         return window->context.egl.surface;
+
+    int32_t width = target ? ANativeWindow_getWidth(target) : 0;
+    int32_t height = target ? ANativeWindow_getHeight(target) : 0;
+    if (width > 0 && height > 0) notifyNativeSize(window, width, height);
+    EGLSurface oldSurface = window->context.egl.surface;
+    bool keepPbuffer = target && window->android.mode == GLFW_ANDROID_WINDOW_MODE_PBUFFER &&
+                       oldSurface != EGL_NO_SURFACE;
+    eglMakeCurrent(_glfw.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    if (oldSurface != EGL_NO_SURFACE && !keepPbuffer)
+        eglDestroySurface(_glfw.egl.display, oldSurface);
+    if (retired) ANativeWindow_release(retired);
+    if (window == surfaceOwner) {
+        if (!target) releaseBoundWindow();
+        timestamps = (VpTimestampProbe){0};
+        if (!keepPbuffer) frameDeadline = lastPacingWait = 0;
     }
 
     EGLDisplay  display = _glfw.egl.display;
     EGLConfig  config = window->context.egl.config;
-    EGLSurface newSurface;
-
-    switch (wantedMode) {
-        case GLFW_ANDROID_WINDOW_MODE_PBUFFER: {
-            const EGLint attribs[] = {
-                    EGL_WIDTH, window->android.width,
-                    EGL_HEIGHT, window->android.height,
-                    EGL_NONE
-            };
-            LOGI("Configure pbuffer for inactive window");
-            newSurface = eglCreatePbufferSurface(display, config, attribs);
-        } break;
-        case GLFW_ANDROID_WINDOW_MODE_SURFACE: {
-            EGLint visualId = WINDOW_FORMAT_RGBX_8888;
-            eglGetConfigAttrib(display, config, EGL_NATIVE_VISUAL_ID, &visualId);
-            int32_t width, height;
-            width = ANativeWindow_getWidth(nativeWindow);
-            height = ANativeWindow_getHeight(nativeWindow);
-            /*width =  window->android.width;
-            height = window->android.height;*/
-            window->android.width = width;
-            window->android.height = height;
-            _glfwInputWindowSize(window, width, height);
-            LOGI("Configure native window for context creation: %p %"PRIi32" %"PRIi32, nativeWindow, width, height);
-            ANativeWindow_setBuffersGeometry(nativeWindow, width, height, visualId);
-            newSurface = eglCreateWindowSurface(display, config, nativeWindow, NULL);
-        } break;
-        default:
-            abort();
+    EGLSurface newSurface = EGL_NO_SURFACE;
+    if (target) {
+        EGLint visualId = WINDOW_FORMAT_RGBX_8888;
+        eglGetConfigAttrib(display, config, EGL_NATIVE_VISUAL_ID, &visualId);
+        if (width > 0 && height > 0) {
+            ANativeWindow_setBuffersGeometry(target, width, height, visualId);
+            newSurface = eglCreateWindowSurface(display, config, target, NULL);
+        }
+        if (newSurface != EGL_NO_SURFACE) {
+            if (keepPbuffer) eglDestroySurface(display, oldSurface);
+            if (window->android.mode != GLFW_ANDROID_WINDOW_MODE_SURFACE) {
+                frameStats = (VpFrameStats){0};
+                frameDeadline = lastPacingWait = 0;
+            }
+            frameStats.rebinds++;
+            retrySurfaceAt = failedBinds = 0;
+        } else {
+            EGLint error = width > 0 && height > 0 ? eglGetError() : EGL_BAD_NATIVE_WINDOW;
+            releaseBoundWindow();
+            int64_t delay = vpSurfaceRetryDelay(++failedBinds);
+            retrySurfaceAt = delay ? monotonicNs() + delay : 0;
+            printf("VintagePort window surface failed error=0x%x attempt=%u retryMs=%" PRId64 "\n",
+                   error, failedBinds, delay / 1000000);
+            wantedMode = GLFW_ANDROID_WINDOW_MODE_PBUFFER;
+        }
+    }
+    if (wantedMode == GLFW_ANDROID_WINDOW_MODE_PBUFFER) {
+        const EGLint attribs[] = {
+            EGL_WIDTH, window->android.width,
+            EGL_HEIGHT, window->android.height,
+            EGL_NONE
+        };
+        newSurface = keepPbuffer ? oldSurface : eglCreatePbufferSurface(display, config, attribs);
+        if (window == surfaceOwner) frameStats = (VpFrameStats){0};
     }
 
-    window->android.mode = wantedMode;
+    window->android.mode = newSurface == EGL_NO_SURFACE ? GLFW_ANDROID_WINDOW_MODE_UNDEFINED : wantedMode;
     window->context.egl.surface = newSurface;
-    surfaceGeometryDirty = false;
     return newSurface;
 }
 
 // Check if the surface has been changed before attempting to swap buffers
 GLFWbool _glfwSwapBuffersAttentionEglAndroid(_GLFWwindow* window) {
-    if(surfaceGeometryDirty) return true;
-    if(window == surfaceOwner) {
-        switch (window->android.mode) {
-            case GLFW_ANDROID_WINDOW_MODE_UNDEFINED: return true;
-            case GLFW_ANDROID_WINDOW_MODE_SURFACE: return surfaceDestroyed;
-            case GLFW_ANDROID_WINDOW_MODE_PBUFFER: return !surfaceDestroyed;
-        }
-    } else {
-        switch (window->android.mode) {
-            case GLFW_ANDROID_WINDOW_MODE_UNDEFINED:
-            case GLFW_ANDROID_WINDOW_MODE_SURFACE:
-                return true;
-        }
+    if (window != surfaceOwner)
+        return window->android.mode != GLFW_ANDROID_WINDOW_MODE_PBUFFER;
+    if (!surfaceGeometryDirty) {
+        if (failedBinds) return retrySurfaceAt && monotonicNs() >= retrySurfaceAt;
+        return window->android.mode == GLFW_ANDROID_WINDOW_MODE_UNDEFINED;
     }
-    return false;
+
+    // A size callback for the existing surface does not require eglMakeCurrent.
+    // Consume it under the same lock as the producer so we cannot drop a resize.
+    pthread_mutex_lock(&nwMutex);
+    bool resize = window->android.mode == GLFW_ANDROID_WINDOW_MODE_SURFACE &&
+                  nativeWindow && nativeWindow == boundWindow;
+    int width = 0, height = 0;
+    if (resize) {
+        surfaceGeometryDirty = false;
+        width = ANativeWindow_getWidth(nativeWindow);
+        height = ANativeWindow_getHeight(nativeWindow);
+    }
+    pthread_mutex_unlock(&nwMutex);
+    if (resize && width > 0 && height > 0)
+        notifyNativeSize(window, width, height);
+    return !resize;
 }
 
 const char* _glfwGetScancodeNameAndroid(int scancode)
@@ -1189,11 +1328,13 @@ VkResult _glfwCreateWindowSurfaceAndroid(VkInstance instance,
 static void updateNativeWindow(JNIEnv *env, jobject surface) {
     ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
     if(window == NULL) return;
-    ANativeWindow_acquire(window);
-    if(nativeWindow != NULL) ANativeWindow_release(nativeWindow);
+    pthread_mutex_lock(&nwMutex);
+    ANativeWindow *old = nativeWindow;
     nativeWindow = window;
     surfaceGeometryDirty = true;
     surfaceDestroyed = false;
+    pthread_mutex_unlock(&nwMutex);
+    if (old) ANativeWindow_release(old);
     LOGI("Updated native window: %p", window);
 }
 
@@ -1212,13 +1353,15 @@ Java_git_artdeell_dnbootstrap_NativeSurfaceListener_nativeSurfaceChanged(JNIEnv 
 JNIEXPORT void JNICALL
 Java_git_artdeell_dnbootstrap_NativeSurfaceListener_nativeSurfaceDestroyed(JNIEnv *env,
                                                                            jclass clazz) {
-    surfaceDestroyed = true;
     pthread_mutex_lock(&nwMutex);
-    pthread_cond_wait(&nwCond, &nwMutex);
-    LOGI("Unhalted after window destruction");
-    ANativeWindow_release(nativeWindow);
+    ANativeWindow *old = nativeWindow;
     nativeWindow = NULL;
+    surfaceDestroyed = true;
+    surfaceGeometryDirty = true;
+    // Destruction can arrive before the first frame or after GLFW shutdown.
+    while (boundWindow) pthread_cond_wait(&nwCond, &nwMutex);
     pthread_mutex_unlock(&nwMutex);
+    if (old) ANativeWindow_release(old);
 }
 
 
