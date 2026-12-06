@@ -38,7 +38,11 @@ final class GraphicsReport {
         StringBuilder performance = new StringBuilder(
                 "Swap intervals include game work and pacing. CPU 100% means one busy core.\n"
                 + "Thermal status -1 unavailable, 0 none, 1 light, 2 moderate, 3 severe, 4 critical, 5 emergency, 6 shutdown.\n"
-                + "Uptime is monotonic milliseconds. GPU completion timing depends on driver support.\n");
+                + "Uptime is monotonic milliseconds. Match overlapping intervals across sample types.\n"
+                + "Threads show up to six TIDs/roles/CPU percentages present in both snapshots. Match renderTid in frames.\n"
+                + "renderCpuMs is CPU time over the interval. GPU fence lower/upper values bound the time from submission to completion.\n"
+                + "GC heapBytes is a snapshot. Allocation, collection and pause counters are deltas. -1 means unavailable.\n"
+                + "Chunk upload, sort and batch times are microseconds. Batches include sorting and uploads. Peaks are per interval.\n");
         File[] files = {
                 new File(game, ShaderCompatibility.REPORT_NAME), new File(home, "vintageport-runtime.log"),
                 new File(logs, "client-main.log"),
@@ -54,7 +58,10 @@ final class GraphicsReport {
                 for (String line : contents.split("\n")) {
                     if (line.startsWith("VintagePort frames ") || line.startsWith("VintagePort device ")
                             || line.startsWith("VintagePort draws ") || line.startsWith("VintagePort mesh ")
-                            || line.startsWith("VintagePort performance ") || line.startsWith("[middle of log omitted]"))
+                            || line.startsWith("VintagePort threads ") || line.startsWith("VintagePort gc ")
+                            || line.startsWith("VintagePort chunks ") || line.startsWith("VintagePort drops ")
+                            || line.startsWith("VintagePort render ") || line.startsWith("VintagePort performance ")
+                            || line.startsWith("[middle of log omitted]"))
                         performance.append(line).append('\n');
                 }
             }
@@ -67,26 +74,30 @@ final class GraphicsReport {
         StringBuilder result = new StringBuilder();
         try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
             long length = input.length();
-            int first = (int) Math.min(length, SAMPLE);
-            sample(input, first, result);
-            if (length > first) {
-                long start = Math.max(first, length - SAMPLE);
-                input.seek(start);
-                if (start > first) {
-                    input.readLine();
-                    result.append("[middle of log omitted]\n");
-                }
-                sample(input, (int) (length - input.getFilePointer()), result);
+            int tail = file.getName().equals("vintageport-runtime.log") ? 2 * SAMPLE : SAMPLE;
+            if (length <= SAMPLE + tail) {
+                sample(input, (int) length, result, false, false);
+            } else {
+                // Never split a frame record or apply the privacy filter to a partial line.
+                sample(input, SAMPLE, result, false, true);
+                result.append("[middle of log omitted]\n");
+                input.seek(length - tail);
+                sample(input, tail, result, true, false);
             }
         }
         if (result.length() == 0) return "No matching graphics or startup messages in this log.\n";
         return result.toString();
     }
 
-    private static void sample(RandomAccessFile input, int bytes, StringBuilder result) throws IOException {
-        byte[] chunk = new byte[Math.min(bytes, SAMPLE)];
+    private static void sample(RandomAccessFile input, int bytes, StringBuilder result,
+                               boolean trimStart, boolean trimEnd) throws IOException {
+        byte[] chunk = new byte[bytes];
         input.readFully(chunk);
-        for (String line : new String(chunk, StandardCharsets.UTF_8).split("\\r?\\n")) {
+        String text = new String(chunk, StandardCharsets.UTF_8);
+        int start = trimStart ? text.indexOf('\n') + 1 : 0;
+        int end = trimEnd ? text.lastIndexOf('\n') + 1 : text.length();
+        if ((trimStart && start == 0) || start >= end) return;
+        for (String line : text.substring(start, end).split("\\r?\\n")) {
             String s = line.toLowerCase(Locale.ROOT);
             if (s.contains("token") || s.contains("password") || s.contains("sessionid") || s.contains("useruid")
                     || s.contains("authorization") || s.contains("login") || s.contains("username")

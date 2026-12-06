@@ -44,7 +44,7 @@ public class DotnetStarter {
                 Os.setenv("VINTAGEPORT_BLOCK_FACES", twoSidedBlocks ? "two-sided" : "original", true);
             }
             boolean optimize = performance && !appDirs.isPreview() && GameBuild.TOUCH_BUILD.equals(version);
-            for (String feature : new String[]{"MESH", "WORKERS", "UPLOADS", "PACING"}) {
+            for (String feature : new String[]{"MESH", "WORKERS", "UPLOADS", "PACING", "RENDER"}) {
                 Os.setenv("VINTAGEPORT_STOCK_" + feature, optimize ? "0" : "1", true);
             }
             // LTW selects its EGL implementation when GLFW first loads it in the game process.

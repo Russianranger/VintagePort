@@ -25,9 +25,13 @@ mkdir -p Lib
 cp "$client"/Lib/*.dll Lib/
 tar -xzf "$bundle"
 cmp TouchController.dll Mods/TouchController.dll
-sha256sum VintagestoryLib.dll TouchController.VintagestoryLib.dll TouchController.dll Mods/TouchController.dll > before.sha256
+cmp TouchController.deps.json VintagePort.Mesh.deps.json
+cmp TouchController.runtimeconfig.json VintagePort.Mesh.runtimeconfig.json
+sha256sum VintagestoryLib.dll VintagestoryAPI.dll TouchController.VintagestoryLib.dll TouchController.dll Mods/TouchController.dll VintagePort.Mesh.* TouchController.*json > before.sha256
 
 for mode in original two-sided; do
-    VINTAGEPORT_BLOCK_FACES="$mode" "${DOTNET_RUNTIME:-dotnet}" TouchController.dll
-    sha256sum --check --quiet before.sha256
+    for stock in 0 1; do
+        VINTAGEPORT_STOCK_MESH="$stock" VINTAGEPORT_BLOCK_FACES="$mode" "${DOTNET_RUNTIME:-dotnet}" VintagePort.Mesh.dll
+        sha256sum --check --quiet before.sha256
+    done
 done

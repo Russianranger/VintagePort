@@ -19,6 +19,10 @@ public class GraphicsReportTest {
         String log = "VintagePort performance mode=on\nVintagePort device cpuPct=201.5 thermalStatus=2\n"
                 + "VintagePort frames fps=59.60 gpuTailMs=unavailable\nVintagePort draws cumulative batches direct=15\n"
                 + "VintagePort mesh accounting active cached\nVintagePort frames token=secret\n"
+                + "VintagePort threads top=42/game/58.8\nVintagePort frames renderTid=42 gpuFenceSamples=46\n"
+                + "VintagePort gc pauseUs=3800\nVintagePort chunks maxUploadUs=3250\n"
+                + "VintagePort drops two-sided\nVintagePort render skipping inactive uniforms\n"
+                + "VintagePort threads password=secret\nVintagePort gc useruid=secret\n"
                 + "VintagePort device username=secret\nVintagePort device https://secret\n"
                 + "VintagePort renderer unrelated message\nuser note\n";
         Files.write(new File(home, "vintageport-runtime.log").toPath(), log.getBytes(StandardCharsets.UTF_8));
@@ -29,10 +33,32 @@ public class GraphicsReportTest {
              InputStream in = zip.getInputStream(zip.getEntry("performance.txt"))) {
             String stats = new String(in.readAllBytes(), StandardCharsets.UTF_8);
             for (String value : new String[] {"mode=on", "cpuPct=201.5", "thermalStatus=2", "fps=59.60",
-                    "gpuTailMs=unavailable", "direct=15", "active cached"}) assertTrue(value, stats.contains(value));
+                    "gpuTailMs=unavailable", "direct=15", "active cached", "42/game/58.8", "renderTid=42", "gpuFenceSamples=46",
+                    "pauseUs=3800", "maxUploadUs=3250", "drops two-sided", "skipping inactive uniforms"}) assertTrue(value, stats.contains(value));
             assertFalse(stats.contains("secret"));
             assertFalse(stats.contains("unrelated"));
             assertFalse(stats.contains("user note"));
+        }
+    }
+
+    @Test public void longReportsKeepWholeSamplesAndFilterBothSidesOfTheCut() throws Exception {
+        File home = files.newFolder(), game = files.newFolder(), report = files.newFile();
+        String head = "VintagePort mesh accounting active generated\n";
+        String tail = "VintagePort frames swapHitches=17\n";
+        String log = head + "VintagePort threads secret" + "x".repeat(800_000)
+                + " token=hidden VintagePort gc secret\n" + tail;
+        Files.write(new File(home, "vintageport-runtime.log").toPath(), log.getBytes(StandardCharsets.UTF_8));
+        try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(report))) {
+            GraphicsReport.write(zip, home, game, "test");
+        }
+        try (ZipFile zip = new ZipFile(report)) {
+            for (String name : new String[]{"vintageport-runtime.log", "performance.txt"}) {
+                try (InputStream in = zip.getInputStream(zip.getEntry(name))) {
+                    String data = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                    assertTrue(data.contains(head + "[middle of log omitted]\n" + tail));
+                    assertFalse(data.contains("secret"));
+                }
+            }
         }
     }
 }

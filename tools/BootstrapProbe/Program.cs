@@ -9,7 +9,18 @@ var expected = Path.Combine(AppContext.BaseDirectory, "TouchController.Vintagest
 if (renderer.Location != expected || Assembly.Load("VintagestoryLib") != renderer)
     throw new InvalidOperationException("The game is binding to a different renderer.");
 
-var bootstrap = Assembly.GetEntryAssembly()!.GetType("TouchController.TouchBootstrap", throwOnError: true)!;
+var entry = Assembly.GetEntryAssembly()!;
+if (entry.GetName().Name != "VintagePort.Mesh" || entry.EntryPoint?.DeclaringType?.FullName != "VintagePort.MeshBootstrap")
+    throw new InvalidOperationException("The runtime bypassed the mesh startup shim.");
+var api = Assembly.Load("VintagestoryAPI");
+bool optimized = Environment.GetEnvironmentVariable("VINTAGEPORT_STOCK_MESH") != "1";
+var expectedId = new Guid(optimized ? "daa4e8a9-528d-4ae0-b4f8-77306c8baf5b" : "83c0addd-72c9-42ba-a23e-5e05fe098ba0");
+var poolType = api.GetType("Vintagestory.API.Client.MeshDataPool", true)!;
+if (api.ManifestModule.ModuleVersionId != expectedId ||
+    (poolType.GetMethod("VintagePortUpdateFragmentation", BindingFlags.Instance | BindingFlags.NonPublic) != null) != optimized)
+    throw new InvalidOperationException("Unexpected API binding.");
+var controller = AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == "TouchController");
+var bootstrap = controller.GetType("TouchController.TouchBootstrap", throwOnError: true)!;
 if (bootstrap.GetProperty("Installed")!.GetValue(null) is not true)
     throw new InvalidOperationException("Touch controls were not initialized before game entry.");
 bootstrap.GetMethod("Install")!.Invoke(null, null); // The mod loader also invokes this on world entry.

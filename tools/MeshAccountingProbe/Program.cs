@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Linq;
 using System.Security.Cryptography;
 using Vintagestory.API.Client;
 using Vintagestory.API.MathTools;
@@ -31,10 +32,30 @@ internal static class Program
 
     public static void Main(string[] args)
     {
-        string path = typeof(MeshDataPool).Assembly.Location;
+        var assembly = typeof(MeshDataPool).Assembly;
+        string path = assembly.Location;
         string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
         if (!hash.Equals(args[0], StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException($"Wrong API loaded from {path}: {hash}");
+
+        bool optimized = args[1] == "optimized";
+        var expectedId = new Guid(optimized ? "daa4e8a9-528d-4ae0-b4f8-77306c8baf5b" : "83c0addd-72c9-42ba-a23e-5e05fe098ba0");
+        bool update = typeof(MeshDataPool).GetMethod("VintagePortUpdateFragmentation",
+            BindingFlags.Instance | BindingFlags.NonPublic) != null;
+        if (assembly.ManifestModule.ModuleVersionId != expectedId || update != optimized || Assembly.Load("VintagestoryAPI") != assembly)
+            throw new InvalidDataException("Game did not bind the expected API identity and implementation.");
+
+        if (args.Length > 2)
+        {
+            var entry = Assembly.GetEntryAssembly();
+            if (entry.GetName().Name != "VintagePort.Mesh" || entry.GetReferencedAssemblies().Any(reference =>
+                reference.Name.StartsWith("Vintagestory") || reference.Name == "TouchController"))
+                throw new InvalidDataException("The launcher must be independent of the game API.");
+            if (args[2] == "order" && AppContext.GetData("Probe.ApiBeforeController") is not true)
+                throw new InvalidDataException("TouchController loaded before selecting the API.");
+            if (Vintagestory.API.Config.GamePaths.Binaries != AppContext.BaseDirectory)
+                throw new InvalidDataException("Game binaries moved outside the application directory.");
+        }
 
         RendererStub.Render = DispatchProxy.Create<IRenderAPI, RendererStub>();
         api = DispatchProxy.Create<ICoreClientAPI, RendererStub>();

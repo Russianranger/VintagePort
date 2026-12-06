@@ -34,7 +34,8 @@ public final class DiagnosticsActivity extends AppCompatActivity {
         column.setOrientation(LinearLayout.VERTICAL);
         column.setPadding(pad, pad, pad, pad);
         message = new TextView(this);
-        message.setText("The report includes frame times, game CPU use, thermal status, graphics messages and startup "
+        message.setText("The report includes frame and GPU timing, thread CPU use, chunk uploads, garbage collection, "
+                + "thermal status, graphics messages and startup "
                 + "errors for the " + dirs.profile + " profile. Play for at least a minute before exporting. "
                 + "Save the report before starting another session.");
         column.addView(message);

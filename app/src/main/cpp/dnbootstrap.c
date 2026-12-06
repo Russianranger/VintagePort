@@ -13,6 +13,7 @@
 #include <errno.h>
 #include "libnethost.h"
 #include <android/looper.h>
+#include "vp_thread_usage.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, __FILE_NAME__, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, __FILE_NAME__, __VA_ARGS__)
@@ -45,6 +46,7 @@ static void init_logger() {
 JNIEXPORT void JNICALL
 Java_git_artdeell_dnbootstrap_PerformanceSampler_record(JNIEnv *env, jclass clazz,
             jlong uptime, jlong interval, jlong cpu, jint thermal) {
+    vp_threads_sample((long long)uptime, (long long)interval);
     if (interval <= 0 || cpu < 0) return;
     printf("VintagePort device uptimeMs=%lld intervalMs=%lld cpuMs=%lld cpuPct=%.1f thermalStatus=%d\n",
            (long long)uptime, (long long)interval, (long long)cpu, 100.0 * cpu / interval, thermal);
@@ -83,7 +85,7 @@ static int dnb_run_v2(void* hostfxr_ptr, const char* dotnetRoot, bool use_touch)
     snprintf(appPath, PATH_MAX, "%s/%s", dotnetRoot, "dotnet.dll");
 
     const char* gameAssembly = use_touch
-            ? "TouchController.dll"
+            ? "VintagePort.Mesh.dll"
             : "Vintagestory.dll";
     const char* argv[] = { hostPath, gameAssembly };
     const int argc = 2;

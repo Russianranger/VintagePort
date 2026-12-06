@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
 using System.Security.Cryptography;
 using Mono.Cecil;
 
@@ -8,39 +10,89 @@ public static class MeshBootstrap
 {
     private const string Stock = "034283E7E9D98EAE45EE63005576FD89BADC3C995B531CC4C3FE46F3EB2D3296";
     private const string Optimized = "BBE1F915E43368472FBEE0A65CD5FC91AFF74F0B0F0FFFB949172000E7A001D1";
+    private static readonly Guid OptimizedId = new("daa4e8a9-528d-4ae0-b4f8-77306c8baf5b");
+    private static bool prepared;
 
-    // The startup hook has installed the game's assembly resolver, but has not loaded the
-    // game yet. Preserve the original API file for mods, updates and a reversible opt-out.
+    // TouchController is also a game mod. Even its assembly attributes reference
+    // VintagestoryAPI, so select the API before the runtime opens that assembly.
+    public static int Main(string[] args)
+    {
+        string directory = AppContext.BaseDirectory;
+        Prepare(directory);
+        var controller = Assembly.LoadFrom(Path.Combine(directory, "TouchController.dll"));
+        var main = controller.EntryPoint ?? throw new MissingMethodException("TouchController", "Main");
+        var run = main.CreateDelegate<Action<string[]>>();
+        using var sampler = GcSampling.Start();
+        run(args);
+        return Environment.ExitCode;
+    }
+
+    // The controller's early hook also calls Prepare for legacy direct launches.
     public static void Prepare(string directory)
     {
-        if (Environment.GetEnvironmentVariable("VINTAGEPORT_STOCK_MESH") == "1")
-        {
-            Console.WriteLine("VintagePort mesh accounting disabled");
-            return;
-        }
-
+        if (prepared) return;
+        prepared = true;
+        string source = Path.Combine(directory, "VintagestoryAPI.dll");
+        string cache = Path.Combine(directory, "VintagePort.VintagestoryAPI.dll");
+        string reason;
         try
         {
-            string source = Path.Combine(directory, "VintagestoryAPI.dll");
-            string cache = Path.Combine(directory, "VintagePort.VintagestoryAPI.dll");
-            if (!Matches(source, Stock))
+            if (AssemblyLoadContext.Default.Assemblies.Any(a => a.GetName().Name == "VintagestoryAPI"))
             {
-                Console.WriteLine("VintagePort mesh accounting skipped for unrecognized API");
+                // A default-context binding cannot be replaced in a running process.
+                ReportBinding("preloaded");
                 return;
             }
 
-            bool reuse = Matches(cache, Optimized);
-            if (!reuse) Generate(source, cache);
-            var active = Assembly.LoadFrom(cache);
-            Console.WriteLine(active.Location == cache
-                ? "VintagePort mesh accounting active " + (reuse ? "cached" : "generated")
-                : "VintagePort mesh accounting skipped because API was already loaded");
+            if (Environment.GetEnvironmentVariable("VINTAGEPORT_STOCK_MESH") == "1")
+                reason = "disabled";
+            else if (!Matches(source, Stock))
+                reason = "unrecognized API";
+            else
+            {
+                bool reuse = Matches(cache, Optimized);
+                if (!reuse)
+                {
+                    // StartupHook's dependency resolver is not registered yet. The
+                    // game provides Cecil under Lib, outside the default search path.
+                    Assembly.LoadFrom(Path.Combine(directory, "Lib", "Mono.Cecil.dll"));
+                    Generate(source, cache);
+                }
+                Assembly.LoadFrom(cache);
+                ReportBinding(reuse ? "cached" : "generated");
+                return;
+            }
         }
         catch (Exception error)
         {
-            // The unmodified game API is still in the normal search path.
-            Console.WriteLine("VintagePort mesh accounting unavailable " + error.GetType().Name);
+            reason = "unavailable " + error.GetType().Name;
         }
+
+        // A disabled optimization or a bad cache must not prevent the game from
+        // starting. Never rename or overwrite the original imported API.
+        try
+        {
+            Assembly.LoadFrom(source);
+            ReportBinding(reason);
+        }
+        catch (Exception error)
+        {
+            Console.WriteLine($"VintagePort mesh accounting {reason}, deferring to game resolver: {error.GetType().Name}");
+        }
+    }
+
+    private static void ReportBinding(string reason)
+    {
+        // Verify the assembly chosen by name, as the game does. Path strings can
+        // differ on Android when /data/user/0 and /data/data refer to the same file.
+        var active = Assembly.Load("VintagestoryAPI");
+        var id = active.ManifestModule.ModuleVersionId;
+        var pool = active.GetType("Vintagestory.API.Client.MeshDataPool");
+        bool method = pool?.GetMethod("VintagePortUpdateFragmentation",
+            BindingFlags.Instance | BindingFlags.NonPublic) != null;
+        bool optimized = id == OptimizedId && method;
+        string status = optimized ? "active " + reason : reason is "generated" or "cached" ? "binding conflict" : reason;
+        Console.WriteLine($"VintagePort mesh accounting {status} file={Path.GetFileName(active.Location)} mvid={id} update={method}");
     }
 
     private static bool Matches(string path, string hash)
@@ -50,10 +102,10 @@ public static class MeshBootstrap
         return file.Length < 4 * 1024 * 1024 && Convert.ToHexString(SHA256.HashData(file)) == hash;
     }
 
+    // Keep the JIT from resolving any Cecil types before its explicit preload.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void Generate(string source, string cache)
     {
-        // One build per exact source/patch pair. A crash during the write never leaves
-        // a half-written module at the path used by Assembly.LoadFrom.
         using var module = ModuleDefinition.ReadModule(source);
         MeshAccounting.Apply(module);
         string temp = Path.Combine(Path.GetDirectoryName(cache)!, Path.GetRandomFileName());

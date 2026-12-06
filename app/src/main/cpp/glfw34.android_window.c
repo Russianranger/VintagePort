@@ -28,6 +28,8 @@
 #include "internal.h"
 #include "android_egl_context_hook.h"
 #include "vp_frame_timestamps.h"
+#include "vp_frame_fence.h"
+#include <sys/syscall.h>
 #ifdef VP_TERRAIN_DRAW
 #include "terrain_draw.h"
 #endif
@@ -445,10 +447,11 @@ void android_destroy_window(void) {
 // including its current-context checks, Android surface switch and real swap.
 static void (*swapEGL)(_GLFWwindow *);
 static bool stockPacing;
-static int64_t frameDeadline, lastPacingWait, retrySurfaceAt;
+static int64_t frameDeadline, lastPacingWait, lastSwapNs, retrySurfaceAt;
 static unsigned failedBinds;
 static VpFrameStats frameStats;
 static VpTimestampProbe timestamps;
+static VpFenceProbe fenceProbe;
 
 static int64_t monotonicNs(void)
 {
@@ -457,20 +460,66 @@ static int64_t monotonicNs(void)
     return (int64_t)time.tv_sec * 1000000000 + time.tv_nsec;
 }
 
+static int64_t threadCpuNs(void)
+{
+    struct timespec time;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)) return -1;
+    return (int64_t)time.tv_sec * 1000000000 + time.tv_nsec;
+}
+
 static void reportFrames(VpFrameStats *s)
 {
+    long tid = (long)syscall(SYS_gettid);
+    int64_t cpu = threadCpuNs();
     qsort(s->intervals, s->count, sizeof(s->intervals[0]), vpCompareInterval);
-    char tail[32] = "unavailable";
+    qsort(s->swaps, s->count, sizeof(s->swaps[0]), vpCompareInterval);
+    qsort(s->work, s->count, sizeof(s->work[0]), vpCompareInterval);
+    char tail[32] = "unavailable", lo[32] = "unavailable", hi[32] = "unavailable";
+    char cpuMs[32] = "unavailable";
+    if (s->renderTid == tid && s->cpuStart >= 0 && cpu >= s->cpuStart)
+        snprintf(cpuMs, sizeof(cpuMs), "%.3f", (cpu - s->cpuStart) / 1e6);
     if (s->gpuSamples)
         snprintf(tail, sizeof(tail), "%.3f", s->gpuTailNs / 1e6 / s->gpuSamples);
+    if (s->fenceSamples) {
+        snprintf(lo, sizeof(lo), "%.3f", s->fenceLowerNs / 1e6 / s->fenceSamples);
+        snprintf(hi, sizeof(hi), "%.3f", s->fenceUpperNs / 1e6 / s->fenceSamples);
+    }
     printf("VintagePort frames mode=%s frames=%u seconds=%.3f fps=%.2f p95Ms=%.3f p99Ms=%.3f "
-           "overBudget=%u over25ms=%u swapMs=%.3f pacingMs=%.3f rebinds=%u gpuTailMs=%s gpuSamples=%u uptimeMs=%" PRId64 "\n",
+           "overBudget=%u over25ms=%u swapMs=%.3f pacingMs=%.3f rebinds=%u gpuTailMs=%s gpuSamples=%u "
+           "maxMs=%.3f over50ms=%u over100ms=%u swapP95Ms=%.3f swapP99Ms=%.3f swapMaxMs=%.3f "
+           "swapOver8ms=%u workMs=%.3f workP95Ms=%.3f workP99Ms=%.3f workMaxMs=%.3f "
+           "swapHitches=%u workHitches=%u pacingHitches=%u submitWaits=%u submitWaitMs=%.3f "
+           "gpuProbe=%s gpuFenceSamples=%u gpuPendingAtReturn=%u gpuPendingNextSwap=%u "
+           "gpuSlowSwapSamples=%u gpuPendingSlowSwap=%u "
+           "gpuFenceLowerMs=%s gpuFenceUpperMs=%s gpuFenceExpired=%u gpuFenceErrors=%u "
+           "renderTid=%ld renderCpuMs=%s uptimeMs=%" PRId64 "\n",
            stockPacing ? "stock" : "60", s->count, (s->last - s->start) / 1e9,
-           s->count * 1e9 / (s->last - s->start), vpPercentileMs(s, 95), vpPercentileMs(s, 99),
-           s->overBudget, s->over25ms, s->swapNs / 1e6 / s->count, s->waitNs / 1e6 / s->count,
-           s->rebinds, tail, s->gpuSamples, s->last / 1000000);
-    int64_t last = s->last;
-    *s = (VpFrameStats){ .start = last, .last = last };
+           s->count * 1e9 / (s->last - s->start), vpPercentileMs(s->intervals, s->count, 95),
+           vpPercentileMs(s->intervals, s->count, 99), s->overBudget, s->over25ms,
+           s->swapNs / 1e6 / s->count, s->waitNs / 1e6 / s->count, s->rebinds, tail, s->gpuSamples,
+           s->intervals[s->count - 1] / 1e6, s->over50ms, s->over100ms,
+           vpPercentileMs(s->swaps, s->count, 95), vpPercentileMs(s->swaps, s->count, 99),
+           s->swaps[s->count - 1] / 1e6, s->swapOver8ms, s->workNs / 1e6 / s->count,
+           vpPercentileMs(s->work, s->count, 95), vpPercentileMs(s->work, s->count, 99),
+           s->work[s->count - 1] / 1e6, s->swapHitches, s->workHitches, s->pacingHitches,
+           s->submitWaits, s->submitWaitNs / 1e6 / s->count,
+           timestamps.next ? "egl" : fenceProbe.create ? "fence" : "unavailable",
+           s->fenceSamples, s->fencePendingReturn, s->fencePendingNext,
+           s->fenceSlowSamples, s->fenceSlowPending, lo, hi,
+           s->fenceExpired, s->fenceErrors, tid, cpuMs, s->last / 1000000);
+    vpResetFrameStats(s, s->last);
+    s->renderTid = tid;
+    s->cpuStart = cpu;
+}
+
+static int64_t sleepUntil(int64_t deadline)
+{
+    int64_t now = monotonicNs();
+    if (deadline - now <= 250000) return 0;
+    struct timespec target = { .tv_sec = deadline / 1000000000,
+                               .tv_nsec = deadline % 1000000000 };
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &target, NULL) == EINTR) {}
+    return monotonicNs() - now;
 }
 
 static bool hasWindowSurface(_GLFWwindow *window)
@@ -481,15 +530,35 @@ static bool hasWindowSurface(_GLFWwindow *window)
 
 static void swapPresentation(_GLFWwindow *window)
 {
-    if (hasWindowSurface(window) && !surfaceGeometryDirty)
-        vpProbeFrame(&timestamps, &frameStats, _glfw.egl.display, window->context.egl.surface);
+    int64_t submitWait = 0;
+    if (hasWindowSurface(window) && !surfaceGeometryDirty) {
+        if (!stockPacing && !lastPacingWait && lastSwapNs <= 1000000) {
+            int64_t target = vpSubmitTarget(frameDeadline, frameStats.last, lastSwapNs,
+                                            lastPacingWait, monotonicNs());
+            if (target) submitWait = sleepUntil(target);
+        }
+        if (hasWindowSurface(window) && !surfaceGeometryDirty) {
+            vpProbeFrame(&timestamps, &frameStats, _glfw.egl.display, window->context.egl.surface);
+            if (!timestamps.next)
+                vpFenceBeforeSwap(&fenceProbe, &frameStats, window->context.egl.handle, monotonicNs);
+        }
+    }
 
     int64_t before = monotonicNs();
     swapEGL(window);
     int64_t end = monotonicNs();
     bool visible = hasWindowSurface(window);
     if (visible) {
-        if (vpRecordFrame(&frameStats, end, end - before, lastPacingWait))
+        vpPollFence(&fenceProbe, &frameStats, end - before, monotonicNs);
+        if (!frameStats.last) {
+            frameStats.cpuStart = threadCpuNs();
+            frameStats.renderTid = (long)syscall(SYS_gettid);
+        } else if (submitWait) {
+            frameStats.submitWaits++;
+            frameStats.submitWaitNs += submitWait;
+        }
+        lastSwapNs = end - before;
+        if (vpRecordFrame(&frameStats, end, lastSwapNs, lastPacingWait + submitWait))
             reportFrames(&frameStats);
         if (stockPacing) return;
     } else if (window->android.mode == GLFW_ANDROID_WINDOW_MODE_SURFACE) {
@@ -500,14 +569,7 @@ static void swapPresentation(_GLFWwindow *window)
     // EGL has already acknowledged any surface teardown. A pbuffer has no
     // display backpressure, so limit it to 20 Hz while letting the game tick.
     frameDeadline = vpNextDeadline(frameDeadline, end, visible ? VP_FRAME_NS : VP_BACKGROUND_NS);
-    lastPacingWait = 0;
-    int64_t now = monotonicNs();
-    if (frameDeadline - now > 250000) {
-        struct timespec target = { .tv_sec = frameDeadline / 1000000000,
-                                   .tv_nsec = frameDeadline % 1000000000 };
-        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &target, NULL) == EINTR) {}
-        lastPacingWait = monotonicNs() - now;
-    }
+    lastPacingWait = visible && submitWait ? 0 : sleepUntil(frameDeadline);
 }
 
 static void releaseBoundWindow(void)
@@ -593,6 +655,7 @@ void _glfwDestroyWindowAndroid(_GLFWwindow* window)
     if (_glfw.android.focusedWindow == window)
         _glfw.android.focusedWindow = NULL;
 
+    if (window == surfaceOwner) vpResetFence(&fenceProbe);
     if (window->context.destroy)
         window->context.destroy(window);
     if (window == surfaceOwner) {
@@ -1072,6 +1135,7 @@ EGLSurface _glfwManageEglSurfaceAndroid(_GLFWwindow* window) {
     EGLSurface oldSurface = window->context.egl.surface;
     bool keepPbuffer = target && window->android.mode == GLFW_ANDROID_WINDOW_MODE_PBUFFER &&
                        oldSurface != EGL_NO_SURFACE;
+    if (window == surfaceOwner) vpResetFence(&fenceProbe);
     eglMakeCurrent(_glfw.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     if (oldSurface != EGL_NO_SURFACE && !keepPbuffer)
         eglDestroySurface(_glfw.egl.display, oldSurface);
@@ -1095,7 +1159,7 @@ EGLSurface _glfwManageEglSurfaceAndroid(_GLFWwindow* window) {
         if (newSurface != EGL_NO_SURFACE) {
             if (keepPbuffer) eglDestroySurface(display, oldSurface);
             if (window->android.mode != GLFW_ANDROID_WINDOW_MODE_SURFACE) {
-                frameStats = (VpFrameStats){0};
+                vpResetFrameStats(&frameStats, 0);
                 frameDeadline = lastPacingWait = 0;
             }
             frameStats.rebinds++;
@@ -1117,7 +1181,7 @@ EGLSurface _glfwManageEglSurfaceAndroid(_GLFWwindow* window) {
             EGL_NONE
         };
         newSurface = keepPbuffer ? oldSurface : eglCreatePbufferSurface(display, config, attribs);
-        if (window == surfaceOwner) frameStats = (VpFrameStats){0};
+        if (window == surfaceOwner) vpResetFrameStats(&frameStats, 0);
     }
 
     window->android.mode = newSurface == EGL_NO_SURFACE ? GLFW_ANDROID_WINDOW_MODE_UNDEFINED : wantedMode;

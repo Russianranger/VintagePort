@@ -70,12 +70,16 @@ internal static class ChunkUploads
             foreach (var op in ops) il.InsertBefore(anchor, op);
         }
         var deadline = new VariableDefinition(module.TypeSystem.Int64);
+        var frameStart = new VariableDefinition(module.TypeSystem.Int64);
+        body.Variables.Add(frameStart);
         body.Variables.Add(deadline);
         var checkFlag = At(0x006f, Code.Ldarg_0);
         Before(checkFlag,
+            il.Create(OpCodes.Call, timestamp),
+            il.Create(OpCodes.Stloc, frameStart),
             il.Create(OpCodes.Ldsfld, ticks),
             il.Create(OpCodes.Brfalse, checkFlag), // zero-initialized deadline selects stock behavior
-            il.Create(OpCodes.Call, timestamp),
+            il.Create(OpCodes.Ldloc, frameStart),
             il.Create(OpCodes.Ldsfld, ticks),
             il.Create(OpCodes.Add),
             il.Create(OpCodes.Stloc, deadline),
@@ -131,5 +135,207 @@ internal static class ChunkUploads
             refresh,
             il.Create(OpCodes.Ldc_I4_3),
             il.Create(OpCodes.Stfld, skipSort));
+        AddTelemetry(frame, byOffset, frameStart, ticks, frequency, timestamp, members);
+    }
+
+    // Counters belong to one world's render thread. No extra queue walks, synchronization,
+    // strings, or boxed values on the hot path. Both schedulers use the same measurements.
+    private static void AddTelemetry(MethodDefinition frame, Dictionary<int, Instruction> code,
+        VariableDefinition frameStart, FieldDefinition budget, FieldReference frequency,
+        MethodReference timestamp, MemberReference[] members)
+    {
+        var manager = frame.DeclaringType;
+        var types = manager.Module.TypeSystem;
+        var watch = frame.Body.GetILProcessor();
+        var max = members.OfType<MethodReference>().First(m =>
+            m.FullName == "System.Int64 System.Math::Max(System.Int64,System.Int64)");
+        var counters = new List<(string Label, FieldDefinition Field, int Scale)>();
+        FieldDefinition Counter(string label, int scale = 0)
+        {
+            var field = new FieldDefinition("vintagePort_" + label, FieldAttributes.Private, types.Int64);
+            manager.Fields.Add(field);
+            counters.Add((label, field, scale));
+            return field;
+        }
+
+        var frames = Counter("frames");
+        var dirtyPeak = Counter("dirtyPeak");
+        var queuedPeak = Counter("queuedPeak");
+        var priorityPeak = Counter("priorityPeak");
+        var uploads = Counter("uploads");
+        var urgent = Counter("priorityUploads");
+        var uploadTime = Counter("uploadUs", 1000000);
+        var uploadMax = Counter("maxUploadUs", 1000000);
+        var sorts = Counter("sorts");
+        var sortTime = Counter("sortUs", 1000000);
+        var sortMax = Counter("maxSortUs", 1000000);
+        var batchTime = Counter("batchUs", 1000000);
+        var batchMax = Counter("maxBatchUs", 1000000);
+        var start = new FieldDefinition("vintagePortChunkStart", FieldAttributes.Private, types.Int64);
+        manager.Fields.Add(start);
+
+        if (code[0x0032].Operand is not FieldReference { Name: "chunksAwaitingTesselation" } dirty ||
+            code[0x004e].Operand is not FieldReference { Name: "chunksAwaitingPooling" } queued ||
+            code[0x003d].Operand is not MethodReference { Name: "get_Count" } ||
+            code[0x00e1].Operand is not MethodReference { Name: "AddTesselatedChunk" } ||
+            code[0x0243].Previous.Operand != code[0x00e1].Operand ||
+            code[0x00d1].OpCode != OpCodes.Brfalse_S || code[0x022e].OpCode != OpCodes.Brfalse_S ||
+            !new[] { 0x018d, 0x01ad, 0x02bd }.All(offset => code[offset].OpCode == OpCodes.Ret))
+            throw new InvalidDataException("Unexpected chunk timing boundaries.");
+
+        // Reuse the game's pre-drain samples. Do not sample the worker's queues a second time.
+        var priority = new VariableDefinition(types.Int32);
+        var timer = new VariableDefinition(types.Int64);
+        frame.Body.Variables.Add(priority);
+        frame.Body.Variables.Add(timer);
+        watch.InsertBefore(code[0x0042], watch.Create(OpCodes.Dup));
+        watch.InsertBefore(code[0x0042], watch.Create(OpCodes.Stloc, priority));
+
+        // The successful-upload blocks grow past the short branch range. Keep the stale
+        // disposal paths independent; the total batch timer still includes these.
+        code[0x00d1].OpCode = code[0x022e].OpCode = OpCodes.Brfalse;
+        void Measure(int begin, int after, FieldDefinition count, FieldDefinition total,
+            FieldDefinition peak, bool isPriority = false)
+        {
+            watch.InsertBefore(code[begin], watch.Create(OpCodes.Call, timestamp));
+            watch.InsertBefore(code[begin], watch.Create(OpCodes.Stloc, timer));
+            void Put(Instruction op) => watch.InsertBefore(code[after], op);
+            Put(watch.Create(OpCodes.Call, timestamp));
+            Put(watch.Create(OpCodes.Ldloc, timer));
+            Put(watch.Create(OpCodes.Sub));
+            Put(watch.Create(OpCodes.Stloc, timer));
+            void Update(FieldDefinition field, bool increment, bool maximum)
+            {
+                Put(watch.Create(OpCodes.Ldarg_0));
+                Put(watch.Create(OpCodes.Dup));
+                Put(watch.Create(OpCodes.Ldfld, field));
+                Put(increment ? watch.Create(OpCodes.Ldc_I8, 1L) : watch.Create(OpCodes.Ldloc, timer));
+                Put(maximum ? watch.Create(OpCodes.Call, max) : watch.Create(OpCodes.Add));
+                Put(watch.Create(OpCodes.Stfld, field));
+            }
+            Update(count, true, false);
+            if (isPriority) Update(urgent, true, false);
+            Update(total, false, false);
+            Update(peak, false, true);
+        }
+        Measure(0x00d3, 0x00e6, uploads, uploadTime, uploadMax, isPriority: true);
+        Measure(0x0230, 0x0243, uploads, uploadTime, uploadMax);
+        // Start just inside the sort block so stock's direct jump and the optimized
+        // refresh both enter the measurement. The cached-order branch skips both ends.
+        Measure(0x01ca, 0x01eb, sorts, sortTime, sortMax);
+
+        var report = new MethodDefinition("VintagePortChunkFrame",
+            MethodAttributes.Private | MethodAttributes.HideBySig, types.Void);
+        report.Parameters.Add(new ParameterDefinition(types.Int64));
+        report.Parameters.Add(new ParameterDefinition(types.Int32));
+        manager.Methods.Add(report);
+        // Converge every return at the existing end of the second finally. Both monitors
+        // have been released here, including on budget exits via leave.
+        var done = code[0x02bd];
+        foreach (var exit in new[] { code[0x018d], code[0x01ad] })
+        {
+            exit.OpCode = OpCodes.Br;
+            exit.Operand = done;
+        }
+        done.OpCode = OpCodes.Ldarg_0;
+        watch.Emit(OpCodes.Ldloc, frameStart);
+        watch.Emit(OpCodes.Ldloc, priority);
+        watch.Emit(OpCodes.Call, report);
+        watch.Emit(OpCodes.Ret);
+
+        var il = report.Body.GetILProcessor();
+        var elapsed = new VariableDefinition(types.Int64);
+        report.Body.Variables.Add(elapsed);
+        void Accumulate(FieldDefinition field, Instruction value, bool peak = false)
+        {
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Dup);
+            il.Emit(OpCodes.Ldfld, field);
+            il.Append(value);
+            il.Emit(OpCodes.Conv_I8);
+            if (peak) il.Emit(OpCodes.Call, max);
+            else il.Emit(OpCodes.Add);
+            il.Emit(OpCodes.Stfld, field);
+        }
+        var observe = il.Create(OpCodes.Ldarg_1);
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldfld, start);
+        il.Emit(OpCodes.Brtrue, observe);
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldarg_1);
+        il.Emit(OpCodes.Stfld, start);
+        il.Append(observe);
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldfld, start);
+        il.Emit(OpCodes.Sub);
+        il.Emit(OpCodes.Stloc, elapsed);
+        Accumulate(frames, il.Create(OpCodes.Ldc_I4_1));
+        Accumulate(dirtyPeak, il.Create(OpCodes.Ldsfld, dirty), true);
+        Accumulate(priorityPeak, il.Create(OpCodes.Ldarg_2), true);
+        var check = il.Create(OpCodes.Ldloc, elapsed);
+        il.Emit(OpCodes.Ldsfld, queued);
+        il.Emit(OpCodes.Brfalse, check);
+        Accumulate(queuedPeak, il.Create(OpCodes.Ldsfld, queued), true);
+        var batch = new VariableDefinition(types.Int64);
+        report.Body.Variables.Add(batch);
+        il.Emit(OpCodes.Call, timestamp);
+        il.Emit(OpCodes.Ldarg_1);
+        il.Emit(OpCodes.Sub);
+        il.Emit(OpCodes.Stloc, batch);
+        Accumulate(batchTime, il.Create(OpCodes.Ldloc, batch));
+        Accumulate(batchMax, il.Create(OpCodes.Ldloc, batch), true);
+        il.Append(check);
+        il.Emit(OpCodes.Ldsfld, frequency);
+        il.Emit(OpCodes.Ldc_I8, 10L);
+        il.Emit(OpCodes.Mul);
+        var exitReport = il.Create(OpCodes.Ret);
+        il.Emit(OpCodes.Blt, exitReport);
+
+        // Format integer microseconds only once per reporting period. Use a floating
+        // intermediate for absolute uptime so long-running devices cannot overflow.
+        var write = new MethodReference("WriteLine", types.Void, members.OfType<MethodReference>()
+            .First(m => m.FullName == "System.Void System.Console::WriteLine(System.String)").DeclaringType);
+        write.Parameters.Add(new ParameterDefinition(types.String));
+        write.Parameters.Add(new ParameterDefinition(new ArrayType(types.Object)));
+        var format = "VintagePort chunks uptimeMs={0} intervalMs={1} budgetUs={2}" +
+            string.Concat(counters.Select((item, index) => $" {item.Label}={{{index + 3}}}"));
+        il.Emit(OpCodes.Ldstr, format);
+        il.Emit(OpCodes.Ldc_I4, counters.Count + 3);
+        il.Emit(OpCodes.Newarr, types.Object);
+        void Value(int index, Instruction instruction, int scale)
+        {
+            il.Emit(OpCodes.Dup);
+            il.Emit(OpCodes.Ldc_I4, index);
+            if (instruction.OpCode == OpCodes.Ldfld) il.Emit(OpCodes.Ldarg_0);
+            il.Append(instruction);
+            if (scale != 0)
+            {
+                il.Emit(OpCodes.Conv_R8);
+                il.Emit(OpCodes.Ldc_R8, (double)scale);
+                il.Emit(OpCodes.Mul);
+                il.Emit(OpCodes.Ldsfld, frequency);
+                il.Emit(OpCodes.Conv_R8);
+                il.Emit(OpCodes.Div);
+                il.Emit(OpCodes.Conv_I8);
+            }
+            il.Emit(OpCodes.Box, types.Int64);
+            il.Emit(OpCodes.Stelem_Ref);
+        }
+        Value(0, il.Create(OpCodes.Ldarg_1), 1000);
+        Value(1, il.Create(OpCodes.Ldloc, elapsed), 1000);
+        Value(2, il.Create(OpCodes.Ldsfld, budget), 1000000);
+        for (int i = 0; i < counters.Count; i++)
+            Value(i + 3, il.Create(OpCodes.Ldfld, counters[i].Field), counters[i].Scale);
+        il.Emit(OpCodes.Call, write);
+        foreach (var item in counters)
+        {
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Ldc_I8, 0L);
+            il.Emit(OpCodes.Stfld, item.Field);
+        }
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldarg_1);
+        il.Emit(OpCodes.Stfld, start);
+        il.Append(exitReport);
     }
 }

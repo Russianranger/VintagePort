@@ -31,7 +31,9 @@ Open **Mods** in the selected profile to import a mod ZIP or toggle an installed
 
 On 1.22.7, **Fix missing block faces** is on by default. It draws both sides of solid blocks and topsoil in sequence with depth testing and depth writes enabled. This targets hollow-looking trunks and stones as well as gaps in the forest floor. Foliage, surface decorations, water, shadows and menus keep their usual settings. Drawing both sides may increase GPU work.
 
-Install the update over your existing signed 0.3.x build and press **Play**. The launcher checks the controller and renderer files against the APK and repairs stale copies. The controller loads the supplied renderer directly, preserving the block-face fix through startup. You can keep your imported client and worlds. To compare, fully exit the game, clear **Fix missing block faces**, and reopen the same world. Walk around a trunk, look down at loose stones from opposite sides, and check the ground underneath them and the exposed walls of slopes. The preview client uses its own renderer.
+In **0.4.2**, this setting also covers dropped opaque and topsoil blocks in the main world pass. It respects the culling state that was active before each draw. Held items, inventory icons, shadows, and later mod callbacks keep their original paths. Drop a few dirt blocks and stones, circle them as they rotate and watch for missing faces. A first qualifying drop logs the selected mode in the diagnostic ZIP.
+
+Install the update over your existing signed build and press **Play**. The launcher checks the controller and renderer files against the APK and repairs stale copies. The controller loads the supplied renderer directly, preserving the block-face fix through startup. You can keep your imported client and worlds. To compare, fully exit the game, clear **Fix missing block faces**, and reopen the same world. Walk around a trunk, look down at loose stones from opposite sides, and check the ground underneath them and the exposed walls of slopes. The preview client uses its own renderer.
 
 Leave **Use device OpenGL ES** off for the default ANGLE renderer. If you still see gaps, fully exit the game and check this experimental option to try the device driver on 1.22.7. Uncheck it in the launcher to return to ANGLE if rendering or startup gets worse. The preview profile always uses ANGLE.
 
@@ -39,22 +41,35 @@ The launcher also applies targeted compatibility changes to recognized, unmodifi
 
 ## Performance mode
 
-Install **0.4.1** directly over 0.3.3 or 0.4.0. **Optimize terrain draws (ANGLE)** is on by default. Contiguous triangle batches use the original index buffer, and separated ranges use native multi-draw when the active ANGLE context supports it. Other cases use the original LTW implementation. Disable just this option to compare against the 0.4.0 CPU and pacing changes. The option requires Performance mode and the ANGLE driver.
+Install **0.4.2** directly over 0.4.1. Press **Play** to refresh the packaged components. No reimport is needed. **Optimize terrain draws (ANGLE)** is on by default. Contiguous triangle batches use the original index buffer, and separated ranges use native multi-draw when the active ANGLE context supports it. Other cases use the original LTW implementation. Disable just this option to isolate the effect of terrain batching. The option requires Performance mode and the ANGLE driver.
 
 On Stable 1.22.7, **Performance mode** defaults to on. It targets 60 FPS without editing the game's graphics options, resolution, tick rate or view distance. Leave **Fix missing block faces** on and **Use device OpenGL ES** off for the tested ANGLE configuration. A 60 FPS target allows 16.67 ms per frame. Actual speed depends on the device and world.
 
 - Chunk uploads share a soft 1.5 ms allowance per frame. A single upload can exceed that time. Nearby edits keep priority, and the ordinary queue reuses its sort order for up to three more batches. Watch for delayed terrain when moving quickly.
-- The launcher builds a separate mesh accounting cache once from an exact match of the imported API. It verifies both the source and generated file. A changed or unsupported API falls back to the user's original. The public full recalculation remains available for mods.
+- The startup helper selects the mesh API before loading TouchController. It creates a separate cache only for the exact 1.22.7 API, checks both hashes, then verifies the loaded module ID and method. A changed or unsupported API falls back to the user's original. The public full recalculation remains available for mods.
 - Idle world generation wakes on queued work. Five periodic workers wait for their next eligible tick. Simulation, networking and mod workers keep their original scheduling.
-- The Android renderer waits only for time remaining after work and buffer swaps. It handles duplicate surface notifications without repeatedly rebinding EGL and limits offscreen rendering to 20 FPS.
+- The renderer skips inactive shader uniforms, empty array uploads and duplicate framebuffer, viewport and blur settings. It keeps the original draws, water depth clear and quality settings.
+- After a fast swap with spare time, the Android renderer can move part of its existing wait ahead of the next submission to avoid a burst. It reserves time for the swap and leaves VSync alone. It handles duplicate surface notifications without repeatedly rebinding EGL and limits offscreen rendering to 20 FPS.
 
-Fully exit the game to change modes. Turning the switch off restores the original draw, mesh, chunk scheduling, worker timing and foreground pacing paths on the next launch. The surface lifecycle fixes, offscreen limit, diagnostics and independent block-face setting remain in place. Other client versions keep their own game code.
+Fully exit the game to change modes. Turning the switch off restores the original shader and draw calls, mesh accounting, chunk scheduling, worker timing and foreground pacing on the next launch. The surface lifecycle fixes, offscreen limit, diagnostics and independent block-face setting remain in place. Other client versions keep their own game code.
 
 ### Compare two sessions
 
 Use the same world, graphics options and route in each run. Allow the game to warm up, stand still, walk through previously loaded forest and then explore new ground. To compare world generation, start both runs with equivalent copies of the world. Watch for missing terrain, input delay and long frames after the device warms up. Save **Export diagnostics** after each run, before starting another game. Startup replaces the previous runtime log.
 
-The ZIP includes `performance.txt`. The draws line counts direct, native multi-draw and stock batches cumulatively. Each foreground interval covers about ten seconds of swaps. `fps`, `p95Ms` and `p99Ms` describe swap returns, which can differ from display presentation. `over25ms` counts longer stalls. `overBudget` includes small variations above 16.67 ms. `swapMs` and `pacingMs` are mean wait times. `gpuTailMs` is the sampled time from queueing until GPU completion where EGL exposes timestamps. It is unavailable on some devices and does not measure all GPU work. CPU usage covers the game process including the local server. 100% means one busy core. Thermal status comes from Android. Uptime in milliseconds aligns the samples. Menus and loading screens also produce samples.
+Start with **Performance mode** on, **Fix missing block faces** on, and **Use device OpenGL ES** off. For the comparison run turn off only **Performance mode**. Keep the block-face setting on so both tests use the same geometry.
+
+Read `performance.txt` in the ZIP. Samples generally cover about ten seconds. Match the overlapping intervals by `uptimeMs`. Menus and loading screens produce samples too.
+
+| Record | What to check |
+| --- | --- |
+| `mesh`, `render`, `drops` | Look for `active generated` or `active cached` with `update=True`, the selected shader policy and the first qualifying dropped block. A binding conflict or fallback identifies the API the game actually used. |
+| `frames` | FPS and p95/p99 measure the intervals between buffer swap returns. The display may present frames at a different rate. Frames over 25 ms are classified by their longest component. `workMs` includes all elapsed time outside swaps and launcher waits, including in-game waits. |
+| GPU fields in `frames` | Where available, EGL reports the time between queueing and GPU completion as `gpuTailMs`. Otherwise the renderer samples a private fence about once every 12 swaps with zero-timeout checks. `gpuPendingAtReturn` and `gpuPendingNextSwap` count unfinished samples at those points. For sampled swaps taking over 8 ms, compare `gpuPendingSlowSwap` with `gpuSlowSwapSamples`. Lower and upper bounds estimate submission-to-completion latency. Neither method measures GPU execution time directly. |
+| `device`, `threads` | CPU usage includes the local server. 100% means one busy core. Android provides thermal status. Match `renderTid` and `renderCpuMs` to the busiest threads. The ranking covers up to six threads found in both snapshots and uses fixed role labels. Android may restrict access. |
+| `chunks` | Check peak queue depths, uploads, priority uploads and the maximum upload and batch times. Batch times include sorting and uploads. Values ending in `Us` are microseconds. |
+| `gc` | Compare heap size, allocated bytes, per-generation collections and total pause time per interval. Unsupported counters report -1. The sampler never requests a collection. |
+| `draws` | Counts of direct, native multi-draw and stock terrain batches are cumulative. |
 
 ## Build
 
@@ -77,7 +92,7 @@ tools/BootstrapProbe/run.sh /path/to/vintagestory
 python tools/shaders/opaque_faces.py /path/to/vintagestory
 ```
 
-The first test runs the bundled controller entry point in a temporary directory and checks which renderer the game would load. It fails if startup rewrites either library. The second checks visibility with synthetic geometry and the client's opaque shader. Neither substitutes for checking a world on the handheld.
+The first test runs the bundled mesh and controller startup sequence in a temporary directory and checks which renderer the game would load. It fails if startup rewrites either library. The second checks visibility with synthetic geometry and the client's opaque shader. Neither substitutes for checking a world on the handheld.
 
 ### Performance checks
 
@@ -91,8 +106,12 @@ tools/BootstrapProbe/run.sh "$client"
 tools/ChunkUploadProbe/run.sh "$client"
 tools/IdleWorkerProbe/run.sh "$client"
 tools/MeshAccountingProbe/run.sh "$client"
+tools/GroundDropProbe/run.sh "$client"
+tools/RenderWorkProbe/run.sh "$client"
+tools/GcSamplingProbe/run.sh app/src/main/assets/touchcontroller.tgz
 tools/terrain_draw/run.sh
-cc -std=c11 -Wall -Wextra -Werror tools/test-frame-timing.c -o /tmp/vp-frame-test && /tmp/vp-frame-test
+cc -std=c11 -Wall -Wextra -Werror tools/test-thread-usage.c -o /tmp/vp-thread-test && /tmp/vp-thread-test
+cc -std=c11 -Wall -Wextra -Werror tools/test-frame-timing.c -ldl -o /tmp/vp-frame-test && /tmp/vp-frame-test
 ```
 
 Update the corresponding SHA-256 pins in `TouchBundle.java` after verifying a regenerated bundle. Run `:app:testReleaseUnitTest` and verify the upgrade from the previous signed APK. The mesh probe checks the actual assembly selected at startup, including a warm cache, opt-out and recovery from a truncated cache. The other probes exercise the original and modified client paths in temporary directories.

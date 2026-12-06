@@ -35,7 +35,7 @@ public class TerrainUpgradeTest {
         extractBundle(dirs);
         assertTrue(dirs.isGameInstalled());
         assertTrue(dirs.needsTouch());
-        for (String previous : new String[] {"0.2.2-pad1", "0.2.2-pad1-terrain1", "0.2.2-pad1-terrain2"}) {
+        for (String previous : new String[] {"0.2.2-pad1", "0.2.2-pad1-terrain1", "0.2.2-pad1-terrain2", "0.2.2-pad1-perf1"}) {
             IOUtil.markComponentInstalled(dirs.touchController, previous);
             assertFalse(dirs.isFullyInstalled());
         }
@@ -54,7 +54,8 @@ public class TerrainUpgradeTest {
         IOUtil.markComponentInstalled(dirs.touchController, AppDirs.TOUCHCONTROLLER_VERSION);
         extractBundle(dirs);
         for (String name : new String[] {"TouchController.VintagestoryLib.dll",
-                "TouchController.dll", "Mods/TouchController.dll", "VintagePort.Mesh.dll", "TouchController.deps.json"}) {
+                "TouchController.dll", "Mods/TouchController.dll", "VintagePort.Mesh.dll", "TouchController.deps.json",
+                "TouchController.runtimeconfig.json", "VintagePort.Mesh.deps.json", "VintagePort.Mesh.runtimeconfig.json"}) {
             // Keep the same file size and a valid marker, as a mere existence check missed this bug.
             try (RandomAccessFile dll = new RandomAccessFile(new File(dirs.getGameDirectory(), name), "rw")) {
                 int first = dll.readUnsignedByte();

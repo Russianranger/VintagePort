@@ -18,7 +18,7 @@ typedef EGLBoolean (APIENTRY *VpFrameTimestamps)(EGLDisplay, EGLSurface, uint64_
 
 typedef struct {
     bool initialized;
-    unsigned delay, retries;
+    unsigned delay, retries, misses;
     uint64_t id;
     VpNextFrameId next;
     VpFrameTimestamps read;
@@ -63,9 +63,19 @@ static inline void vpProbeFrame(VpTimestampProbe *p, VpFrameStats *stats,
         if (!p->read(display, surface, p->id, 2, names, times)) goto unavailable;
         if (times[0] == VP_EGL_TIMESTAMP_PENDING_ANDROID || times[1] == VP_EGL_TIMESTAMP_PENDING_ANDROID) {
             if (--p->retries) return;
+            p->misses++;
         } else if (times[0] > 0 && times[1] > 0) {
             if (times[1] > times[0]) stats->gpuTailNs += times[1] - times[0];
             stats->gpuSamples++;
+            p->misses = 0;
+        } else {
+            p->misses++;
+        }
+        // An advertised extension can return only pending/invalid timestamps.
+        // Stop polling after three unusable samples and try the fence backend.
+        if (p->misses >= 3) {
+            p->next = NULL;
+            return;
         }
     }
     if (!p->next(display, surface, &p->id)) goto unavailable;

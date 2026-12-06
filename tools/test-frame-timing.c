@@ -1,4 +1,5 @@
-// Host test: cc -std=c11 -Wall -Wextra -Werror tools/test-frame-timing.c -o /tmp/vp-frames && /tmp/vp-frames
+// Host test: cc -std=c11 -Wall -Wextra -Werror tools/test-frame-timing.c -ldl -o /tmp/vp-frames && /tmp/vp-frames
+#define _GNU_SOURCE
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -26,6 +27,7 @@ static void (*eglGetProcAddress(const char *name))(void);
 static int eglGetError(void) { return ++errors; }
 
 #include "../app/src/main/cpp/vp_frame_timestamps.h"
+#include "../app/src/main/cpp/vp_frame_fence.h"
 
 static EGLBoolean enable(EGLDisplay d, EGLSurface s, EGLint attr, EGLint value)
 {
@@ -60,6 +62,77 @@ static void (*eglGetProcAddress(const char *name))(void)
     return NULL;
 }
 
+static int mockContext, mockFence, creations, deletions, polls;
+static unsigned answer;
+static int64_t clockValue;
+static int64_t mockClock(void) { return clockValue; }
+static void *current(void) { return &mockContext; }
+static void *create(unsigned condition, unsigned flags)
+{
+    assert(condition == VP_GL_SYNC_GPU_COMMANDS_COMPLETE && !flags);
+    creations++;
+    return &mockFence;
+}
+static unsigned check(void *sync, unsigned flags, uint64_t timeout)
+{
+    assert(sync == &mockFence && !flags && !timeout);
+    polls++;
+    return answer;
+}
+static void destroy(void *sync)
+{
+    assert(sync == &mockFence);
+    deletions++;
+}
+
+static void testFence(void)
+{
+    VpFrameStats stats = {0};
+    VpFenceProbe p = { .initialized = true, .current = current, .create = create,
+                       .check = check, .destroy = destroy, .context = &mockContext };
+    // Only the exact native context may touch a probe.
+    p.context = NULL;
+    vpFenceBeforeSwap(&p, &stats, current(), mockClock);
+    assert(!creations);
+    p.context = current();
+    vpFenceBeforeSwap(&p, &stats, current(), mockClock);
+    assert(creations == 1 && p.sync);
+    answer = VP_GL_ALREADY_SIGNALED;
+    clockValue = 2000000;
+    vpPollFence(&p, &stats, 9000000, mockClock);
+    assert(!p.sync && stats.fenceSamples == 1 && !stats.fencePendingReturn);
+    assert(stats.fenceUpperNs == 2000000 && !stats.fenceLowerNs);
+    for (int i = 1; i < 12; i++) vpFenceBeforeSwap(&p, &stats, current(), mockClock);
+    assert(creations == 1 && polls == 1 && deletions == 1);
+    vpFenceBeforeSwap(&p, &stats, current(), mockClock);
+    answer = VP_GL_TIMEOUT_EXPIRED;
+    clockValue += 1000000;
+    vpPollFence(&p, &stats, 9000000, mockClock); // At return.
+    clockValue += 8000000;
+    vpFenceBeforeSwap(&p, &stats, current(), mockClock); // At next swap.
+    answer = VP_GL_CONDITION_SATISFIED;
+    clockValue += 3000000;
+    vpPollFence(&p, &stats, 0, mockClock);
+    assert(stats.fenceSlowSamples == 2 && stats.fenceSlowPending == 1);
+    assert(stats.fenceSamples == 2 && stats.fencePendingReturn == 1 && stats.fencePendingNext == 1);
+    assert(stats.fenceLowerNs == 9000000 && stats.fenceUpperNs == 14000000);
+    p.cooldown = 0;
+    vpFenceBeforeSwap(&p, &stats, current(), mockClock);
+    answer = VP_GL_TIMEOUT_EXPIRED;
+    for (int i = 0; i < 6; i++) vpPollFence(&p, &stats, 0, mockClock);
+    assert(!p.sync && stats.fenceExpired == 1 && stats.fenceSamples == 2);
+    p.cooldown = 0;
+    vpFenceBeforeSwap(&p, &stats, current(), mockClock);
+    answer = 0x911D; // GL_WAIT_FAILED disables the probe for this surface.
+    vpPollFence(&p, &stats, 0, mockClock);
+    assert(!p.create && !p.sync && stats.fenceErrors == 1 && deletions == creations);
+    p.create = create;
+    p.cooldown = 0;
+    vpFenceBeforeSwap(&p, &stats, current(), mockClock);
+    vpResetFence(&p);
+    assert(!p.sync && !p.initialized && deletions == creations);
+}
+
 int main(void)
 {
     int64_t now = 1000000000;
@@ -75,6 +148,12 @@ int main(void)
     assert(target == now + VP_FRAME_NS);
     assert(vpNextDeadline(target, target + 1000000, VP_FRAME_NS) == now + 2 * VP_FRAME_NS);
 
+    // Only shift wait time to before a burst when the 60 Hz budget permits.
+    assert(vpSubmitTarget(now, now, 500000, 0, now + 6000000) == now + VP_FRAME_NS - 2000000);
+    assert(!vpSubmitTarget(now, now, 500000, 1, now + 6000000)); // Already paced.
+    assert(!vpSubmitTarget(now, now, 2000000, 0, now + 6000000)); // Driver throttled.
+    assert(!vpSubmitTarget(now, now, 500000, 0, now + 9000000)); // Insufficient headroom.
+    assert(!vpSubmitTarget(0, 0, 0, 0, now)); // First frame.
     VpFrameStats stats = {0};
     assert(!vpRecordFrame(&stats, now, 0, 0));
     for (int i = 1; i <= 600; i++) {
@@ -82,12 +161,20 @@ int main(void)
         assert(vpRecordFrame(&stats, now, 2000000, 3000000) == (i == 600));
     }
     assert(stats.overBudget == 0 && stats.count == 600 && stats.swapNs == 1200000000 && stats.waitNs == 1800000000);
-    stats = (VpFrameStats){0};
+    assert(stats.workNs == 600 * (VP_FRAME_NS - 5000000) && !stats.swapHitches && !stats.workHitches);
+    vpResetFrameStats(&stats, now);
+    vpRecordFrame(&stats, now += 54000000, 42000000, 1000000);
+    vpRecordFrame(&stats, now += 111000000, 10000000, 2000000);
+    vpRecordFrame(&stats, now += 30000000, 3000000, 19000000);
+    assert(stats.swapHitches == 1 && stats.workHitches == 1 && stats.pacingHitches == 1);
+    assert(stats.over25ms == 3 && stats.over50ms == 2 && stats.over100ms == 1 && stats.swapOver8ms == 2);
+    vpResetFrameStats(&stats, 0);
+    assert(!stats.count && !stats.workNs && !stats.over50ms);
     vpRecordFrame(&stats, now, 0, 0);
     for (int i = 100; i > 0; i--) vpRecordFrame(&stats, now += i * 1000000, 0, 0);
     qsort(stats.intervals, stats.count, sizeof(stats.intervals[0]), vpCompareInterval);
     assert(stats.overBudget == 84 && stats.over25ms == 75);
-    assert(vpPercentileMs(&stats, 95) == 95 && vpPercentileMs(&stats, 99) == 99);
+    assert(vpPercentileMs(stats.intervals, stats.count, 95) == 95 && vpPercentileMs(stats.intervals, stats.count, 99) == 99);
 
     VpTimestampProbe probe = {0};
     for (int i = 0; i < 20; i++) vpProbeFrame(&probe, &stats, NULL, NULL);
@@ -103,5 +190,14 @@ int main(void)
     complete = 0;
     for (int i = 0; i < 60; i++) vpProbeFrame(&probe, &stats, NULL, NULL);
     assert(errors == 1 && reads == 3 && stats.gpuSamples == 1);
-    puts("VintagePort frame pacing, percentiles and optional EGL timestamps passed");
+    probe = (VpTimestampProbe){0};
+    complete = VP_EGL_TIMESTAMP_PENDING_ANDROID;
+    for (int i = 0; i < 60; i++) vpProbeFrame(&probe, &stats, NULL, NULL);
+    assert(!probe.next && probe.misses == 3 && errors == 1);
+    probe = (VpTimestampProbe){0};
+    complete = -1; // EGL_TIMESTAMP_INVALID_ANDROID.
+    for (int i = 0; i < 60; i++) vpProbeFrame(&probe, &stats, NULL, NULL);
+    assert(!probe.next && probe.misses == 3 && errors == 1);
+    testFence();
+    puts("Frame pacing, hitch accounting, timestamp fallback and zero-timeout GPU fences passed");
 }

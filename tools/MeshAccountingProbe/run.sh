@@ -28,27 +28,55 @@ export DOTNET_TieredCompilation=0
 if [[ "$input" == *.dll ]]; then
     cp "$client"/Lib/*.dll .
     printf '%s\n' '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}' > Vintagestory.runtimeconfig.json
-    "$runtime" Vintagestory.dll "$stock"
+    "$runtime" Vintagestory.dll "$stock" stock
     mv trace.bin stock.bin
     cp "$input" VintagestoryAPI.dll
-    "$runtime" Vintagestory.dll "$patched"
+    "$runtime" Vintagestory.dll "$patched" optimized
 else
     mkdir Lib
     cp "$client"/Lib/*.dll Lib/
     tar -xzf "$input"
-    VINTAGEPORT_STOCK_MESH=1 "$runtime" TouchController.dll "$stock"
+    cmp TouchController.deps.json VintagePort.Mesh.deps.json
+    cmp TouchController.runtimeconfig.json VintagePort.Mesh.runtimeconfig.json
+    dotnet "$sdk/Roslyn/bincore/csc.dll" -nologo -nostdlib -target:library -out:ProbeHook.dll "${refs[@]}" "$here/ProbeHook.cs"
+
+    launch() {
+        local disabled=$1 expected=$2 status=$3 mode=stock
+        if [[ "$expected" == "$patched" ]]; then mode=optimized; fi
+        VINTAGEPORT_STOCK_MESH=$disabled "$runtime" VintagePort.Mesh.dll "$expected" "$mode" "${4:-normal}" | tee launch.log
+        grep -Fq "VintagePort mesh accounting $status" launch.log
+        echo "$source  VintagestoryAPI.dll" | sha256sum --check --quiet
+        if [[ -f stock.bin ]]; then cmp stock.bin trace.bin; fi
+    }
+
+    source=$stock
+    cache=VintagePort.VintagestoryAPI.dll
+    launch 1 "$stock" disabled
     mv trace.bin stock.bin
-    # Generate, reuse, opt out with a warm cache, then repair interrupted output.
-    for mode in generate cached disabled repair; do
-        if [[ "$mode" == disabled ]]; then
-            VINTAGEPORT_STOCK_MESH=1 "$runtime" TouchController.dll "$stock"
-        else
-            if [[ "$mode" == repair ]]; then printf incomplete > VintagePort.VintagestoryAPI.dll; fi
-            VINTAGEPORT_STOCK_MESH=0 "$runtime" TouchController.dll "$patched"
-        fi
-        cmp stock.bin trace.bin
-        echo "$stock  VintagestoryAPI.dll" | sha256sum --check --quiet
-    done
+    test ! -e "$cache"
+    launch 0 "$patched" "active generated"
+    DOTNET_STARTUP_HOOKS="$work/ProbeHook.dll" launch 0 "$patched" "active cached" order
+    launch 1 "$stock" disabled
+    printf incomplete > "$cache"
+    launch 0 "$patched" "active generated"
+
+    # The default load context cannot replace an API that another host already bound.
+    DOTNET_STARTUP_HOOKS="$work/ProbeHook.dll" PROBE_PRELOAD_STOCK=1 launch 0 "$stock" preloaded order
+    mv "$cache" warm-cache.dll
+    mkdir "$cache"
+    launch 0 "$stock" unavailable
+    rmdir "$cache"
+    mv Lib/Mono.Cecil.dll withheld-cecil.dll
+    launch 0 "$stock" unavailable
+    mv withheld-cecil.dll Lib/Mono.Cecil.dll
+    mv warm-cache.dll "$cache"
+
+    # The added PE overlay keeps the disposable client functional while changing
+    # its digest. A cached optimization must never override an unrecognized import.
+    printf unrecognized >> VintagestoryAPI.dll
+    source=$(sha256sum VintagestoryAPI.dll | cut -d' ' -f1)
+    launch 0 "$source" "unrecognized API"
+    echo "$patched  $cache" | sha256sum --check --quiet
 fi
 cmp stock.bin trace.bin
 echo "PASS  Stock and optimized mesh accounting traces match byte for byte."

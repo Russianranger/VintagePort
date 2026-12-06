@@ -30,6 +30,8 @@ using (var writer = new TarWriter(zipped, leaveOpen: true))
     });
     while (tar.GetNextEntry(copyData: true) is { } entry)
     {
+        if (entry.Name.StartsWith("VintagePort.Mesh.", StringComparison.Ordinal))
+            throw new InvalidDataException("Expected the upstream archive without a mesh shim.");
         if (entry.Name == "TouchController.dll" || entry.Name == "Mods/TouchController.dll")
         {
             using var original = new MemoryStream();
@@ -60,12 +62,24 @@ using (var writer = new TarWriter(zipped, leaveOpen: true))
             entry.DataStream!.CopyTo(original);
             entry.DataStream = new MemoryStream(BlockFaces.Patch(original.ToArray(), args[2]), writable: false);
         }
+        // Both entry points use identical dependency resolution and runtime settings.
+        // Only the top-level manifests are duplicated. The mod keeps its own metadata.
+        if (entry.Name == "TouchController.runtimeconfig.json" && !seen.Add(entry.Name))
+            throw new InvalidDataException("Duplicate controller runtime configuration.");
+        if (entry.Name is "TouchController.deps.json" or "TouchController.runtimeconfig.json")
+        {
+            writer.WriteEntry(new UstarTarEntry(TarEntryType.RegularFile,
+                entry.Name.Replace("TouchController", "VintagePort.Mesh")) {
+                DataStream = entry.DataStream, ModificationTime = DateTimeOffset.UnixEpoch
+            });
+            entry.DataStream!.Position = 0;
+        }
         writer.WriteEntry(new UstarTarEntry(entry));
         entry.DataStream?.Dispose();
     }
 }
-if (seen.Count != 4)
-    throw new InvalidDataException("Expected both touch assemblies, startup manifest and the 1.22.7 renderer companion.");
+if (seen.Count != 5)
+    throw new InvalidDataException("Expected both touch assemblies, startup manifests and the 1.22.7 renderer companion.");
 File.WriteAllBytes(args[1], output.ToArray());
 
 static byte[] Patch(byte[] original)

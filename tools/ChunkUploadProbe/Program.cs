@@ -23,6 +23,8 @@ var raw = File.ReadAllBytes(args[1]);
 var intact = Assembly.Load(raw).GetType(managerName, true)!;
 RuntimeHelpers.PrepareMethod(intact.GetMethod("OnBeforeFrame")!.MethodHandle);
 RuntimeHelpers.PrepareMethod(intact.TypeInitializer!.MethodHandle);
+RuntimeHelpers.PrepareMethod(intact.GetMethod("VintagePortChunkFrame",
+    BindingFlags.NonPublic | BindingFlags.Instance)!.MethodHandle);
 
 using var resolver = new DefaultAssemblyResolver();
 resolver.AddSearchDirectory(game);
@@ -49,6 +51,10 @@ foreach (var op in frame.Body.Instructions.ToArray())
     op.Operand = image.ImportReference(typeof(Fake).GetMethod(stub)!);
     if (stub == nameof(Fake.Resolve)) il.InsertAfter(op, il.Create(OpCodes.Castclass, call.ReturnType));
 }
+var report = type.Methods.Single(m => m.Name == "VintagePortChunkFrame");
+foreach (var op in report.Body.Instructions)
+    if (op.Operand is MethodReference { Name: "GetTimestamp" })
+        op.Operand = image.ImportReference(typeof(Fake).GetMethod(nameof(Fake.Timestamp))!);
 var recalc = type.Methods.Single(m => m.Name.StartsWith("<OnBeforeFrame>"));
 recalc.Body = new Mono.Cecil.Cil.MethodBody(recalc);
 var callback = recalc.Body.GetILProcessor();
@@ -78,15 +84,22 @@ void Enqueue(object queue, int id)
     Field(mesh, "priority").SetValue(mesh, id);
     queue.GetType().GetMethod("Enqueue")!.Invoke(queue, new[] { mesh });
 }
+var stdout = Console.Out;
+using var telemetry = new StringWriter();
+Console.SetOut(telemetry);
+int frameCount = 0;
 void Next()
 {
     update(1f / 60);
+    frameCount++;
     Check(!locks.Any(Monitor.IsEntered), "monitor leaked across frames");
 }
 void Check(bool ok, string message)
 {
     if (!ok) throw new Exception(message + " [" + string.Join(",", Fake.Uploads) + "]");
 }
+var dirty = Field(world, "dirtyChunks").GetValue(world)!;
+dirty.GetType().GetMethod("Enqueue")!.Invoke(dirty, new object[] { 42L });
 foreach (int id in new[] { 9, -1, 8 }) Enqueue(priority, id);
 Field(manager, "processPrioQueue").SetValue(manager, true);
 for (int i = 7; i >= 1; i--) Enqueue(normal, i);
@@ -125,7 +138,43 @@ Check(Fake.Uploads.Count == (stock ? 3 : 2) && Fake.Uploads[0] == 20, "budget sh
 for (int i = 0; i < 15; i++) Next();
 Check(Fake.Uploads.SequenceEqual(new[] { 20, 21, 22 }), "last singleton stranded");
 Check(Fake.Notifications == 12, "missing callbacks after backlog");
-Console.WriteLine($"PASS  Chunk uploads (stock={stock}), callbacks, disposal, locks and ordering.");
+// Cross the ten-second boundary without making a real-time test. The stale mesh
+// counts toward the batch time, but must not inflate the successful-upload count.
+dirty.GetType().GetMethod("Clear")!.Invoke(dirty, null);
+Fake.Now = 110 * Stopwatch.Frequency - 1;
+Next();
+Check(telemetry.GetStringBuilder().Length == 0, "logging too often");
+Fake.Now++;
+Next();
+void CheckReport(params (string Key, long Value)[] expected)
+{
+    string[] lines = telemetry.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+    Check(lines.Length == 1 && lines[0].StartsWith("VintagePort chunks "), "missing or duplicate report");
+    var fields = lines[0].Trim().Split(' ').Skip(2).Select(pair => pair.Split('='))
+        .ToDictionary(parts => parts[0], parts => long.Parse(parts[1]));
+    foreach (var item in expected)
+        Check(fields[item.Key] == item.Value, $"expected {item.Key}={item.Value}, got {lines[0]}");
+    telemetry.GetStringBuilder().Clear();
+    stdout.WriteLine(lines[0]);
+}
+CheckReport(("uptimeMs", 110000), ("intervalMs", 10000), ("budgetUs", stock ? 0 : 1500),
+    ("frames", frameCount), ("uploads", 12), ("priorityUploads", 3), ("queuedPeak", 10),
+    ("priorityPeak", 3), ("dirtyPeak", 1), ("uploadUs", 20250), ("maxUploadUs", 2000),
+    ("sorts", 2), ("sortUs", Fake.Recalcs * 10), ("maxSortUs", 70),
+    ("batchUs", 22250 + Fake.Recalcs * 10), ("maxBatchUs", stock ? 20070 : 2070));
+
+// Bypass the probe's own checks while measuring the idle hot path.
+long allocated = GC.GetAllocatedBytesForCurrentThread();
+for (int i = 0; i < 1000; i++) update(1f / 60);
+Check(GC.GetAllocatedBytesForCurrentThread() == allocated, "idle scheduler allocated");
+Fake.Now = 120 * Stopwatch.Frequency;
+Next();
+CheckReport(("uptimeMs", 120000), ("intervalMs", 10000), ("frames", 1001), ("uploads", 0),
+    ("priorityUploads", 0), ("queuedPeak", 0), ("priorityPeak", 0), ("dirtyPeak", 0),
+    ("uploadUs", 0), ("maxUploadUs", 0), ("sorts", 0), ("sortUs", 0), ("maxSortUs", 0),
+    ("batchUs", 0), ("maxBatchUs", 0));
+Console.SetOut(stdout);
+Console.WriteLine($"PASS  Chunk uploads (stock={stock}), scheduling, telemetry and idle allocations.");
 
 static FieldInfo Field(object obj, string name) => obj.GetType().GetField(name,
     BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!;
@@ -143,21 +192,25 @@ public static class Fake
     public static readonly List<int> Uploads = new();
     public static int Recalcs, Notifications, Disposals;
     public static long Cost = Stopwatch.Frequency / 500; // An indivisible 2 ms upload.
-    private static long now;
-    public static long Timestamp() => now;
+    public static long Now = 100 * Stopwatch.Frequency;
+    public static long Timestamp() => Now;
     public static int Limiter() => 0;
-    public static void Recalc() => Recalcs++;
+    public static void Recalc()
+    {
+        Recalcs++;
+        Now += Stopwatch.Frequency / 100000; // 10 microseconds per priority calculation.
+    }
     public static object? Resolve(object map, int x, int y, int z) => x < 0 ? null : Host;
     public static void Notify(object listener, object pos, object host) => Notifications++;
     public static void Upload(object renderer, object mesh, object host)
     {
         var field = mesh.GetType().GetField("positionX", BindingFlags.Instance | BindingFlags.NonPublic)!;
         Uploads.Add((int)field.GetValue(mesh)!);
-        now += Cost;
+        Now += Cost;
     }
     public static void Dispose(object mesh)
     {
         Disposals++;
-        now += Cost;
+        Now += Cost;
     }
 }

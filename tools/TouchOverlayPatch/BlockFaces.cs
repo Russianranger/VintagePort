@@ -51,6 +51,8 @@ internal static class BlockFaces
 
         ChunkUploads.Apply(module);
         IdleWorkers.Apply(module);
+        GroundDrops.Apply(module);
+        RenderWork.Apply(module);
 
         using var output = new MemoryStream();
         module.Write(output, new WriterParameters { DeterministicMvid = true, Timestamp = 0 });
