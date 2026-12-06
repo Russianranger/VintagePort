@@ -10,10 +10,11 @@ import git.artdeell.dnbootstrap.io.IOUtil;
 
 public class AppDirs {
     public static final String DOTNET_RUNTIME_VERSION = "10.0.0";
-    public static final String TOUCHCONTROLLER_VERSION = "0.2.2-pad1";
+    public static final String TOUCHCONTROLLER_VERSION = "0.2.2-pad1-terrain1";
     public static final String STABLE = "stable";
     public static final String PREVIEW = "preview";
     public static final String EXTRA_PROFILE = "vintageport.profile";
+    public static final String EXTRA_TWO_SIDED = "vintageport.twoSidedBlocks";
 
     public final String profile;
     public final File base, home, vs, runtime, fontconfig, touchController;

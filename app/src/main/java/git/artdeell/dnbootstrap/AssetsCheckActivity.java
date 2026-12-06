@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.widget.CheckBox;
 import android.widget.ProgressBar;
 import android.widget.RadioGroup;
 import android.widget.TextView;
@@ -42,6 +43,7 @@ public class AssetsCheckActivity extends AppCompatActivity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::refresh;
     private AppDirs dirs;
+    private CheckBox twoSided;
     private String pickerProfile;
     private ActivityResultLauncher<String[]> picker;
 
@@ -60,6 +62,10 @@ public class AssetsCheckActivity extends AppCompatActivity {
                         .setPositiveButton("Import", (dialog, which) -> start(target, uri)).show();
             } else start(target, uri);
         });
+        twoSided = findViewById(R.id.two_sided_blocks);
+        twoSided.setChecked(getSharedPreferences("launcher", MODE_PRIVATE).getBoolean(AppDirs.EXTRA_TWO_SIDED, true));
+        twoSided.setOnCheckedChangeListener((button, checked) ->
+                getSharedPreferences("launcher", MODE_PRIVATE).edit().putBoolean(AppDirs.EXTRA_TWO_SIDED, checked).apply());
         RadioGroup profiles = findViewById(R.id.profiles);
         profiles.check(dirs.isPreview() ? R.id.preview_profile : R.id.stable_profile);
         profiles.setOnCheckedChangeListener((group, id) -> {
@@ -86,7 +92,10 @@ public class AssetsCheckActivity extends AppCompatActivity {
     @Override protected void onPause() { handler.removeCallbacks(tick); super.onPause(); }
 
     private void open(Class<?> screen) {
-        startActivity(new Intent(this, screen).putExtra(AppDirs.EXTRA_PROFILE, dirs.profile));
+        Intent intent = new Intent(this, screen).putExtra(AppDirs.EXTRA_PROFILE, dirs.profile);
+        // The game runs in its own process. Pass the selection made for this launch explicitly.
+        if (screen == MainActivity.class) intent.putExtra(AppDirs.EXTRA_TWO_SIDED, twoSided.isChecked());
+        startActivity(intent);
     }
 
     private void start(AppDirs target, Uri archive) {
@@ -140,6 +149,7 @@ public class AssetsCheckActivity extends AppCompatActivity {
         ProgressBar progress = findViewById(R.id.extraction_progress);
         progress.setVisibility(busy ? View.VISIBLE : View.GONE);
         TextView message = findViewById(R.id.assets_message);
+        twoSided.setVisibility(View.GONE);
         if (busy) {
             progress.setIndeterminate(work.total <= 0);
             if (work.total > 0) progress.setProgress((int)Math.min(1000, work.read * 1000 / work.total));
@@ -149,8 +159,11 @@ public class AssetsCheckActivity extends AppCompatActivity {
         }
         String status = "Import the full Linux client .tar.gz from your Vintage Story account.";
         if (installed) {
-            try { status = "Vintage Story " + GameBuild.version(dirs.getGameDirectory()); }
-            catch (IOException failure) { status = failure.getMessage(); }
+            try {
+                String version = GameBuild.version(dirs.getGameDirectory());
+                status = "Vintage Story " + version;
+                if (GameBuild.TOUCH_BUILD.equals(version)) twoSided.setVisibility(View.VISIBLE);
+            } catch (IOException failure) { status = failure.getMessage(); }
         } else if (recoverable) status = "Play to restore the previous installation.";
         if (dirs.isPreview()) status += "\nPreview uses separate worlds, settings and mods. Game compatibility is experimental.";
         message.setText(status);

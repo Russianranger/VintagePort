@@ -80,7 +80,8 @@ public class MainActivity extends Activity implements SoftInputCallback {
                          GameSession.start(getFilesDir(), profile.profile);
                  ModStore.ProfileLock ignored =
                          ModStore.lockProfile(profile.home)) {
-                DotnetStarter.kickstart(profile, new File(getApplicationInfo().nativeLibraryDir));
+                DotnetStarter.kickstart(profile, new File(getApplicationInfo().nativeLibraryDir),
+                        getIntent().getBooleanExtra(AppDirs.EXTRA_TWO_SIDED, true));
             }
         }catch (Throwable t) {
             Log.e("VintagePort", "Game startup failed", t);

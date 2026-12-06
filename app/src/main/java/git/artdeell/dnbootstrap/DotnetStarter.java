@@ -22,7 +22,7 @@ public class DotnetStarter {
         return null;
     }
 
-    public static void kickstart(AppDirs appDirs, File appNativeDir) throws IOException {
+    public static void kickstart(AppDirs appDirs, File appNativeDir, boolean twoSidedBlocks) throws IOException {
 
         File homeDir = appDirs.home;
         IOUtil.tryMkdirs(homeDir);
@@ -39,6 +39,9 @@ public class DotnetStarter {
             Os.setenv("FONTCONFIG_PATH", appDirs.fontconfig.getAbsolutePath(), true);
             Os.setenv("SSL_CERT_DIR", certsDir.getAbsolutePath(), true);
             Os.setenv("LIBGL_NOERROR", "1", true);
+            if (GameBuild.TOUCH_BUILD.equals(version)) {
+                Os.setenv("VINTAGEPORT_BLOCK_FACES", twoSidedBlocks ? "two-sided" : "original", true);
+            }
             //Os.setenv("LIBGL_EGL", "libEGL_angle.so", true);
         } catch (Exception e) {
             throw new RuntimeException(e);

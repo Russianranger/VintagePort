@@ -29,7 +29,11 @@ The launcher reads the version from the archive. Reimporting a client replaces t
 
 Open **Mods** in the selected profile to import a mod ZIP or toggle an installed mod. The Android file manager's **Open with** action also imports ZIPs. End the active game before making changes to its profile. Use mods compatible with the installed game version.
 
-The launcher applies targeted compatibility changes to recognized, unmodified shaders. Use **Export diagnostics** to save a ZIP after a graphics issue or failed startup. For the original Thor issue, compare exposed stone and underground faces on High and Absolute Minimum, then reopen the same world.
+On 1.22.7, **Fix missing block faces** is on by default. It draws both sides of opaque terrain with depth testing and depth writes enabled. This targets hollow-looking tree trunks, stones and cliffs. The game restores its usual culling before drawing topsoil, and keeps its normal behavior for foliage, water, shadows and menus. Drawing both sides may increase GPU work.
+
+Install the update over 0.3.0 and press **Play** to refresh the bundled renderer automatically. You can keep your imported client and worlds. To compare, fully exit the game, clear **Fix missing block faces**, and reopen the same world. Walk around a trunk and look down at loose stones from opposite sides. The preview client uses its own renderer.
+
+The launcher also applies targeted compatibility changes to recognized, unmodified shaders. Use **Export diagnostics** to save a ZIP after a graphics issue or failed startup. The runtime log records which block-face mode ran when drawing the world.
 
 ## Build
 

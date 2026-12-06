@@ -1,4 +1,4 @@
-// Rebuild the controller-aware overlay from VintagePort's 1.22.7-0.2.2a touch bundle.
+// Rebuild the controller overlay and scoped opaque-face workaround from VintagePort's 1.22.7-0.2.2a touch bundle.
 // git show 61991400fcaab0b2e424341a362baf4f802895cd:app/src/main/assets/touchcontroller.tgz > upstream.tgz
 // dotnet run --project tools/TouchOverlayPatch -- upstream.tgz app/src/main/assets/touchcontroller.tgz
 using System.Formats.Tar;
@@ -33,12 +33,19 @@ using (var writer = new TarWriter(zipped, leaveOpen: true))
             patched ??= Patch(bytes);
             entry.DataStream = new MemoryStream(patched, writable: false);
         }
+        else if (entry.Name == "TouchController.VintagestoryLib.dll")
+        {
+            if (!seen.Add(entry.Name)) throw new InvalidDataException("Duplicate renderer assembly.");
+            using var original = new MemoryStream();
+            entry.DataStream!.CopyTo(original);
+            entry.DataStream = new MemoryStream(BlockFaces.Patch(original.ToArray()), writable: false);
+        }
         writer.WriteEntry(new UstarTarEntry(entry));
         entry.DataStream?.Dispose();
     }
 }
-if (seen.Count != 2)
-    throw new InvalidDataException("Expected matching touch assemblies at the archive root and in Mods.");
+if (seen.Count != 3)
+    throw new InvalidDataException("Expected both touch assemblies and the 1.22.7 renderer companion.");
 File.WriteAllBytes(args[1], output.ToArray());
 
 static byte[] Patch(byte[] original)
