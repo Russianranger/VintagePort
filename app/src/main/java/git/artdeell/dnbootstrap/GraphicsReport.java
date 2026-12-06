@@ -1,6 +1,8 @@
 package git.artdeell.dnbootstrap;
 
+import git.artdeell.dnbootstrap.assets.GameBuild;
 import git.artdeell.dnbootstrap.assets.ShaderCompatibility;
+import git.artdeell.dnbootstrap.assets.TouchBundle;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -24,6 +26,15 @@ final class GraphicsReport {
         if (versions != null) for (File file : versions) markers.add(file.getName());
         Collections.sort(markers);
         StringBuilder index = new StringBuilder(summary).append("Game version markers ").append(markers).append('\n');
+        if (markers.contains("version-" + GameBuild.TOUCH_BUILD + ".txt")) {
+            try {
+                String changed = TouchBundle.changedFile(game);
+                index.append("VintagePort renderer and bootstrap — ")
+                        .append(changed == null ? "match APK" : "missing or changed " + changed).append('\n');
+            } catch (IOException failure) {
+                index.append("VintagePort renderer verification unavailable\n");
+            }
+        }
         File[] files = {
                 new File(game, ShaderCompatibility.REPORT_NAME), new File(home, "vintageport-runtime.log"),
                 new File(logs, "client-main.log"),

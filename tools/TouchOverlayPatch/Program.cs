@@ -52,6 +52,7 @@ static byte[] Patch(byte[] original)
 {
     using var source = new MemoryStream(original);
     using var module = ModuleDefinition.ReadModule(source);
+    Bootstrap.UsePackagedCompanion(module);
     var bridge = module.GetType("TouchController.NativeTouchBridge");
     var poll = bridge.Methods.Single(method => method.Name == "vsTouchPoll");
     var isHidden = new MethodDefinition("vsControllerOverlayHidden",

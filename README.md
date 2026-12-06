@@ -31,9 +31,9 @@ Open **Mods** in the selected profile to import a mod ZIP or toggle an installed
 
 On 1.22.7, **Fix missing block faces** is on by default. It draws both sides of opaque terrain with depth testing and depth writes enabled. This targets hollow-looking tree trunks, stones and cliffs. The game restores its usual culling before drawing topsoil, and keeps its normal behavior for foliage, water, shadows and menus. Drawing both sides may increase GPU work.
 
-Install the update over 0.3.0 and press **Play** to refresh the bundled renderer automatically. You can keep your imported client and worlds. To compare, fully exit the game, clear **Fix missing block faces**, and reopen the same world. Walk around a trunk and look down at loose stones from opposite sides. The preview client uses its own renderer.
+Install the update over 0.3.0 or 0.3.1 and press **Play**. The launcher checks the controller and renderer files against the APK and repairs stale copies. The controller loads the supplied renderer directly, preserving the block-face fix through startup. You can keep your imported client and worlds. To compare, fully exit the game, clear **Fix missing block faces**, and reopen the same world. Walk around a trunk and look down at loose stones from opposite sides. The preview client uses its own renderer.
 
-The launcher also applies targeted compatibility changes to recognized, unmodified shaders. Use **Export diagnostics** to save a ZIP after a graphics issue or failed startup. The runtime log records which block-face mode ran when drawing the world.
+The launcher also applies targeted compatibility changes to recognized, unmodified shaders. Use **Export diagnostics** to save a ZIP after a graphics issue or failed startup. The report checks the installed controller and renderer files again. The runtime log records which block-face mode ran when drawing the world.
 
 ## Build
 
@@ -46,3 +46,16 @@ cd VintagePort
 ```
 
 The debug APK is written under `app/build/outputs/apk/debug/`. A local debug build uses a different signing identity from the distributed APK.
+
+### Renderer regression checks
+
+Use a local, extracted Linux 1.22.7 client for the host tests. The startup test needs the .NET 10 SDK. The pixel test needs Python, ModernGL and EGL.
+
+```sh
+tools/BootstrapProbe/run.sh /path/to/vintagestory
+python tools/shaders/opaque_faces.py /path/to/vintagestory
+```
+
+The first test runs the bundled controller entry point in a temporary directory and checks which renderer the game would load. It fails if startup rewrites either library. The second checks visibility with synthetic geometry and the client's opaque shader. Neither substitutes for checking a world on the handheld.
+
+When rebuilding the controller archive with `tools/TouchOverlayPatch`, update the matching SHA-256 values in `TouchBundle.java` and run `:app:testReleaseUnitTest`.

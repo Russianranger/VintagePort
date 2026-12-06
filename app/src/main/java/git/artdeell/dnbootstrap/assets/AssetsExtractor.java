@@ -84,6 +84,8 @@ public final class AssetsExtractor {
     private void installTouch(File game) throws IOException {
         FileUtils.deleteDirectory(new File(game, "assets/touchcontroller"));
         unpackAsset("touchcontroller.tgz", game);
+        String changed = TouchBundle.changedFile(game);
+        if (changed != null) throw new IOException("Could not verify the bundled file " + changed + ".");
     }
 
     private void markTouch() throws IOException {

@@ -10,7 +10,7 @@ import git.artdeell.dnbootstrap.io.IOUtil;
 
 public class AppDirs {
     public static final String DOTNET_RUNTIME_VERSION = "10.0.0";
-    public static final String TOUCHCONTROLLER_VERSION = "0.2.2-pad1-terrain1";
+    public static final String TOUCHCONTROLLER_VERSION = "0.2.2-pad1-terrain2";
     public static final String STABLE = "stable";
     public static final String PREVIEW = "preview";
     public static final String EXTRA_PROFILE = "vintageport.profile";
@@ -71,8 +71,7 @@ public class AppDirs {
                 || !IOUtil.checkComponentInstalled(fontconfig)) return false;
         File game = getGameDirectory();
         return !needsTouch() || (IOUtil.checkComponentInstalled(touchController, TOUCHCONTROLLER_VERSION)
-                && new File(game, "Mods/TouchController.dll").isFile() && new File(game, "TouchController.dll").isFile()
-                && new File(game, "TouchController.VintagestoryLib.dll").isFile()
-                && new File(game, "assets/touchcontroller/textures/gui/sprites/ui/new_joystick_pad.png").isFile());
+                && new File(game, "assets/touchcontroller/textures/gui/sprites/ui/new_joystick_pad.png").isFile()
+                && TouchBundle.changedFile(game) == null);
     }
 }

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Linux, .NET 10 SDK. Pass an extracted, unmodified Vintage Story 1.22.7 Linux client directory.
+# This substitutes only the game entry point in a disposable directory. No account or display required.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+client=$(realpath -- "${1:?Pass the extracted Vintage Story 1.22.7 client directory}")
+bundle=$(realpath -- "${2:-$here/../../app/src/main/assets/touchcontroller.tgz}")
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+
+dotnet new console --no-restore --name Vintagestory --output "$work/probe" >/dev/null
+cp "$here/Program.cs" "$work/probe/Program.cs"
+dotnet build "$work/probe" -p:NuGetAudit=false --output "$work/play" --verbosity quiet
+cd "$work/play"
+cp "$client"/{VintagestoryLib,VintagestoryAPI,Eto}.dll .
+mkdir -p Lib
+cp "$client"/Lib/*.dll Lib/
+tar -xzf "$bundle"
+cmp TouchController.dll Mods/TouchController.dll
+sha256sum VintagestoryLib.dll TouchController.VintagestoryLib.dll TouchController.dll Mods/TouchController.dll > before.sha256
+
+for mode in original two-sided; do
+    VINTAGEPORT_BLOCK_FACES="$mode" "${DOTNET_RUNTIME:-dotnet}" TouchController.dll
+    sha256sum --check --quiet before.sha256
+done
