@@ -13,7 +13,7 @@ public final class TouchBundle {
     // Pinned to the output of tools/TouchOverlayPatch. The old bootstrap could replace the
     // renderer with a valid settings-only DLL while leaving the installation marker intact.
     private static final String BOOTSTRAP = "341b912a053618b2647b8bd6ddc3ed302c288967c73c7a0015c174f90f9c6a7c";
-    private static final String RENDERER = "f602f5434572a24a72f7682e37c7bb822aea3b2275879f3251f5cf8bbf44a3d9";
+    private static final String RENDERER = "3cd1a3f139a26e8003f160e3bf0336336a2f7431a436d0f2ec0e929876302454";
     private static final String[] FILES = {
             "TouchController.dll", "Mods/TouchController.dll", "TouchController.VintagestoryLib.dll"
     };

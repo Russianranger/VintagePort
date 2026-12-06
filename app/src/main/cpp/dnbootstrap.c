@@ -62,7 +62,9 @@ static int dnb_run_v2(void* hostfxr_ptr, const char* dotnetRoot, bool use_touch)
     }
     //setenv("MONO_ENV_OPTIONS", "--trace=T:Vintagestory.Client.NoObf.ShaderProgramFinal", true);
     //setenv("MONO_ENV_OPTIONS", "--interpreter", true);
-    setenv("LIBGL_EGL", "libEGL_angle.so", true);
+    // DotnetStarter selects EGL before entering the runtime. Retain ANGLE as the default.
+    setenv("LIBGL_EGL", "libEGL_angle.so", 0);
+    printf("VintagePort requested EGL driver: %s\n", getenv("LIBGL_EGL"));
     char hostPath[PATH_MAX];
     snprintf(hostPath, PATH_MAX, "%s/%s", dotnetRoot, "dotnet");
     char appPath[PATH_MAX];

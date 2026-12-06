@@ -25,6 +25,9 @@
         <CheckBox android:id="@+id/two_sided_blocks" android:layout_width="wrap_content"
             android:layout_height="wrap_content" android:visibility="gone" android:saveEnabled="false"
             android:text="@string/two_sided_blocks" />
+        <CheckBox android:id="@+id/device_gles" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:visibility="gone" android:saveEnabled="false"
+            android:text="@string/device_gles" />
         <Button android:id="@+id/diagnostics" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Export diagnostics" />
     </LinearLayout>
 </ScrollView>

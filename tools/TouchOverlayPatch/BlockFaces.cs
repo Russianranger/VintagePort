@@ -17,29 +17,34 @@ internal static class BlockFaces
         var platform = renderer.Fields.Single(f => f.Name == "platform");
         var render = renderer.Methods.Single(m => m.Name == "RenderOpaque" && m.Parameters.Count == 1);
         var code = render.Body.Instructions;
-        var enable = code.First(i => IsCall(i, "ClientPlatformAbstract", "GlEnableCullFace"));
-        var disable = code.First(i => IsCall(i, "ClientPlatformAbstract", "GlDisableCullFace"));
-        var stop = code.First(i => IsCall(i, "ShaderProgramBase", "Stop"));
-        var topsoil = stop.Next;
-        if (enable.Offset != 0x004a || enable.Previous.Operand != platform || stop.Offset != 0x0208 ||
-            topsoil.OpCode != OpCodes.Ldsfld || topsoil.Operand is not FieldReference { Name: "Chunktopsoil" } ||
-            code.Count(i => i.Offset < stop.Offset && IsCall(i, "MeshDataPoolManager", "Render")) != 1)
-            throw new InvalidDataException("Unexpected opaque / topsoil pass boundary.");
+        var enables = code.Where(i => IsCall(i, "ClientPlatformAbstract", "GlEnableCullFace")).ToArray();
+        var disable = code.Single(i => IsCall(i, "ClientPlatformAbstract", "GlDisableCullFace"));
+        var uses = code.Where(i => IsCall(i, "ShaderProgramBase", "Use")).ToArray();
+        var stops = code.Where(i => IsCall(i, "ShaderProgramBase", "Stop")).ToArray();
+        var draws = code.Where(i => IsCall(i, "MeshDataPoolManager", "Render")).ToArray();
+        var passOrder = code.Where(i => i.OpCode == OpCodes.Ldfld && i.Operand is FieldReference { Name: "poolsByRenderPass" })
+            .Select(i => i.Next.OpCode.Code);
+        if (!enables.Select(i => i.Offset).SequenceEqual(new[] { 0x004a, 0x0489 }) ||
+            enables[0].Previous.Operand != platform || disable.Offset != 0x0328 ||
+            !uses.Select(i => i.Offset).SequenceEqual(new[] { 0x0087, 0x0214, 0x032e }) ||
+            !stops.Select(i => i.Offset).SequenceEqual(new[] { 0x0208, 0x031d, 0x0507 }) ||
+            stops[0].Next.Operand is not FieldReference { Name: "Chunktopsoil" } ||
+            !draws.Select(i => i.Offset).SequenceEqual(new[] { 0x01e4, 0x02f6, 0x0401, 0x046c, 0x04e2 }) ||
+            !passOrder.SequenceEqual(new[] { Code.Ldc_I4_0, Code.Ldc_I4_5, Code.Ldc_I4_2, Code.Ldc_I4_1, Code.Ldc_I4_8 }))
+            throw new InvalidDataException("Unexpected terrain pass order or culling boundaries.");
 
+        var enable = enables[0];
         var twoSided = new FieldDefinition("vintagePortTwoSided", FieldAttributes.Private | FieldAttributes.Static,
             module.TypeSystem.Boolean);
         renderer.Fields.Add(twoSided);
         var enableCull = (MethodReference)enable.Operand;
         var configure = CreatePassSetup(renderer, platform, twoSided, enableCull, (MethodReference)disable.Operand);
-        // Replace only the setup call for pass 0. Its original platform argument is already on the stack.
+        // The stock setup covers opaque (0) and topsoil (5). Leave its subsequent disable
+        // for passes 2 and 1 and the matching re-enable for decor (8) exactly where they are.
         enable.OpCode = OpCodes.Call;
         enable.Operand = configure;
         var il = render.Body.GetILProcessor();
-        il.InsertBefore(topsoil, il.Create(OpCodes.Ldsfld, twoSided));
-        il.InsertBefore(topsoil, il.Create(OpCodes.Brfalse_S, topsoil));
-        il.InsertBefore(topsoil, il.Create(OpCodes.Ldarg_0));
-        il.InsertBefore(topsoil, il.Create(OpCodes.Ldfld, platform));
-        il.InsertBefore(topsoil, il.Create(OpCodes.Callvirt, enableCull));
+        il.InsertAfter(uses[1], il.Create(OpCodes.Call, CreateTopsoilProbe(renderer)));
 
         using var output = new MemoryStream();
         module.Write(output, new WriterParameters { DeterministicMvid = true, Timestamp = 0 });
@@ -60,9 +65,6 @@ internal static class BlockFaces
         var equals = methods.First(m => m.FullName == "System.Boolean System.String::op_Equality(System.String,System.String)");
         var writeLine = methods.First(m => m.FullName == "System.Void System.Console::WriteLine(System.String)");
 
-        var getInteger = methods.First(m => m.FullName == "System.Int32 OpenTK.Graphics.OpenGL.GL::GetInteger(OpenTK.Graphics.OpenGL.GetPName)");
-        var logValue = methods.First(m => m.FullName == "System.Void System.Console::WriteLine(System.String,System.Object)");
-
         var initialized = new FieldDefinition("vintagePortFacesInitialized",
             FieldAttributes.Private | FieldAttributes.Static, module.TypeSystem.Boolean);
         renderer.Fields.Add(initialized);
@@ -72,7 +74,7 @@ internal static class BlockFaces
         renderer.Methods.Add(setup);
         var il = setup.Body.GetILProcessor();
         var apply = il.Create(OpCodes.Ldsfld, twoSided);
-        var original = il.Create(OpCodes.Ldstr, "VintagePort block faces: original (opaque pass 0)");
+        var original = il.Create(OpCodes.Ldstr, "VintagePort block faces: original (opaque 0 and topsoil 5)");
         var log = il.Create(OpCodes.Call, writeLine);
         var enable = il.Create(OpCodes.Ldarg_0);
         var checkLogged = il.Create(OpCodes.Ldsfld, initialized);
@@ -88,7 +90,7 @@ internal static class BlockFaces
         il.Emit(OpCodes.Brtrue_S, original);
         il.Emit(OpCodes.Ldc_I4_1);
         il.Emit(OpCodes.Stsfld, twoSided);
-        il.Emit(OpCodes.Ldstr, "VintagePort block faces: two-sided (opaque pass 0)");
+        il.Emit(OpCodes.Ldstr, "VintagePort block faces: two-sided (opaque 0 and topsoil 5)");
         il.Emit(OpCodes.Br_S, log);
         il.Append(original);
         il.Append(log);
@@ -107,19 +109,47 @@ internal static class BlockFaces
         il.Emit(OpCodes.Ret);
         il.Append(firstFrame);
         il.Emit(OpCodes.Stsfld, initialized);
+        EmitState(il, module, "opaque");
+        il.Emit(OpCodes.Ret);
+        return setup;
+    }
+
+    private static MethodDefinition CreateTopsoilProbe(TypeDefinition renderer)
+    {
+        var module = renderer.Module;
+        var logged = new FieldDefinition("vintagePortTopsoilLogged", FieldAttributes.Private | FieldAttributes.Static,
+            module.TypeSystem.Boolean);
+        renderer.Fields.Add(logged);
+        var probe = new MethodDefinition("VintagePortObserveTopsoil",
+            MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig, module.TypeSystem.Void);
+        renderer.Methods.Add(probe);
+        var il = probe.Body.GetILProcessor();
+        var done = il.Create(OpCodes.Ret);
+        il.Emit(OpCodes.Ldsfld, logged);
+        il.Emit(OpCodes.Brtrue, done);
+        il.Emit(OpCodes.Ldc_I4_1);
+        il.Emit(OpCodes.Stsfld, logged);
+        EmitState(il, module, "topsoil");
+        il.Append(done);
+        return probe;
+    }
+
+    private static void EmitState(ILProcessor il, ModuleDefinition module, string pass)
+    {
+        var methods = module.GetMemberReferences().OfType<MethodReference>().ToList();
+        var getInteger = methods.First(m => m.FullName == "System.Int32 OpenTK.Graphics.OpenGL.GL::GetInteger(OpenTK.Graphics.OpenGL.GetPName)");
+        var logValue = methods.First(m => m.FullName == "System.Void System.Console::WriteLine(System.String,System.Object)");
         foreach (var (name, token) in new (string, int)[] {
             ("GL_CULL_FACE", 0x0B44), ("GL_CULL_FACE_MODE", 0x0B45), ("GL_FRONT_FACE", 0x0B46),
             ("GL_DEPTH_TEST", 0x0B71), ("GL_DEPTH_FUNC", 0x0B74), ("GL_DEPTH_WRITEMASK", 0x0B72),
             ("GL_DEPTH_BITS", 0x0D56), ("GL_DRAW_FRAMEBUFFER_BINDING", 0x8CA6)
         })
         {
-            il.Emit(OpCodes.Ldstr, "VintagePort opaque " + name + "={0}");
+            il.Emit(OpCodes.Ldstr, "VintagePort " + pass + " " + name + "={0}");
             il.Emit(OpCodes.Ldc_I4, token);
             il.Emit(OpCodes.Call, getInteger);
             il.Emit(OpCodes.Box, module.TypeSystem.Int32);
             il.Emit(OpCodes.Call, logValue);
         }
-        il.Emit(OpCodes.Ret);
-        return setup;
     }
 }

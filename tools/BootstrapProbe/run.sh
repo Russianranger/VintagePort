@@ -10,7 +10,15 @@ trap 'rm -rf -- "$work"' EXIT
 
 dotnet new console --no-restore --name Vintagestory --output "$work/probe" >/dev/null
 cp "$here/Program.cs" "$work/probe/Program.cs"
-dotnet build "$work/probe" -p:NuGetAudit=false --output "$work/play" --verbosity quiet
+# Inspect the actual loaded renderer using the client's existing managed assembly reader.
+cat > "$work/probe/Directory.Build.props" <<'EOF'
+<Project>
+  <ItemGroup>
+    <Reference Include="Mono.Cecil" HintPath="$(GameLib)/Mono.Cecil.dll" Private="false" />
+  </ItemGroup>
+</Project>
+EOF
+dotnet build "$work/probe" -p:GameLib="$client/Lib" -p:NuGetAudit=false --output "$work/play" --verbosity quiet
 cd "$work/play"
 cp "$client"/{VintagestoryLib,VintagestoryAPI,Eto}.dll .
 mkdir -p Lib

@@ -43,7 +43,7 @@ public class AssetsCheckActivity extends AppCompatActivity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::refresh;
     private AppDirs dirs;
-    private CheckBox twoSided;
+    private CheckBox twoSided, deviceGles;
     private String pickerProfile;
     private ActivityResultLauncher<String[]> picker;
 
@@ -62,10 +62,8 @@ public class AssetsCheckActivity extends AppCompatActivity {
                         .setPositiveButton("Import", (dialog, which) -> start(target, uri)).show();
             } else start(target, uri);
         });
-        twoSided = findViewById(R.id.two_sided_blocks);
-        twoSided.setChecked(getSharedPreferences("launcher", MODE_PRIVATE).getBoolean(AppDirs.EXTRA_TWO_SIDED, true));
-        twoSided.setOnCheckedChangeListener((button, checked) ->
-                getSharedPreferences("launcher", MODE_PRIVATE).edit().putBoolean(AppDirs.EXTRA_TWO_SIDED, checked).apply());
+        twoSided = graphicsOption(R.id.two_sided_blocks, AppDirs.EXTRA_TWO_SIDED, true);
+        deviceGles = graphicsOption(R.id.device_gles, AppDirs.EXTRA_DEVICE_GLES, false);
         RadioGroup profiles = findViewById(R.id.profiles);
         profiles.check(dirs.isPreview() ? R.id.preview_profile : R.id.stable_profile);
         profiles.setOnCheckedChangeListener((group, id) -> {
@@ -91,10 +89,21 @@ public class AssetsCheckActivity extends AppCompatActivity {
     @Override protected void onResume() { super.onResume(); refresh(); }
     @Override protected void onPause() { handler.removeCallbacks(tick); super.onPause(); }
 
+    private CheckBox graphicsOption(int id, String key, boolean defaultValue) {
+        CheckBox option = findViewById(id);
+        option.setChecked(getSharedPreferences("launcher", MODE_PRIVATE).getBoolean(key, defaultValue));
+        option.setOnCheckedChangeListener((button, checked) ->
+                getSharedPreferences("launcher", MODE_PRIVATE).edit().putBoolean(key, checked).apply());
+        return option;
+    }
+
     private void open(Class<?> screen) {
         Intent intent = new Intent(this, screen).putExtra(AppDirs.EXTRA_PROFILE, dirs.profile);
         // The game runs in its own process. Pass the selection made for this launch explicitly.
-        if (screen == MainActivity.class) intent.putExtra(AppDirs.EXTRA_TWO_SIDED, twoSided.isChecked());
+        if (screen == MainActivity.class) {
+            intent.putExtra(AppDirs.EXTRA_TWO_SIDED, twoSided.isChecked());
+            intent.putExtra(AppDirs.EXTRA_DEVICE_GLES, !dirs.isPreview() && deviceGles.isChecked());
+        }
         startActivity(intent);
     }
 
@@ -150,6 +159,7 @@ public class AssetsCheckActivity extends AppCompatActivity {
         progress.setVisibility(busy ? View.VISIBLE : View.GONE);
         TextView message = findViewById(R.id.assets_message);
         twoSided.setVisibility(View.GONE);
+        deviceGles.setVisibility(View.GONE);
         if (busy) {
             progress.setIndeterminate(work.total <= 0);
             if (work.total > 0) progress.setProgress((int)Math.min(1000, work.read * 1000 / work.total));
@@ -162,7 +172,10 @@ public class AssetsCheckActivity extends AppCompatActivity {
             try {
                 String version = GameBuild.version(dirs.getGameDirectory());
                 status = "Vintage Story " + version;
-                if (GameBuild.TOUCH_BUILD.equals(version)) twoSided.setVisibility(View.VISIBLE);
+                if (GameBuild.TOUCH_BUILD.equals(version)) {
+                    twoSided.setVisibility(View.VISIBLE);
+                    deviceGles.setVisibility(View.VISIBLE);
+                }
             } catch (IOException failure) { status = failure.getMessage(); }
         } else if (recoverable) status = "Play to restore the previous installation.";
         if (dirs.isPreview()) status += "\nPreview uses separate worlds, settings and mods. Game compatibility is experimental.";

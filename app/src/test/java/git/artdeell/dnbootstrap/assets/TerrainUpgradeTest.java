@@ -35,7 +35,7 @@ public class TerrainUpgradeTest {
         extractBundle(dirs);
         assertTrue(dirs.isGameInstalled());
         assertTrue(dirs.needsTouch());
-        for (String previous : new String[] {"0.2.2-pad1", "0.2.2-pad1-terrain1"}) {
+        for (String previous : new String[] {"0.2.2-pad1", "0.2.2-pad1-terrain1", "0.2.2-pad1-terrain2"}) {
             IOUtil.markComponentInstalled(dirs.touchController, previous);
             assertFalse(dirs.isFullyInstalled());
         }

@@ -22,7 +22,8 @@ public class DotnetStarter {
         return null;
     }
 
-    public static void kickstart(AppDirs appDirs, File appNativeDir, boolean twoSidedBlocks) throws IOException {
+    public static void kickstart(AppDirs appDirs, File appNativeDir, boolean twoSidedBlocks,
+                                 boolean deviceGles) throws IOException {
 
         File homeDir = appDirs.home;
         IOUtil.tryMkdirs(homeDir);
@@ -42,7 +43,9 @@ public class DotnetStarter {
             if (GameBuild.TOUCH_BUILD.equals(version)) {
                 Os.setenv("VINTAGEPORT_BLOCK_FACES", twoSidedBlocks ? "two-sided" : "original", true);
             }
-            //Os.setenv("LIBGL_EGL", "libEGL_angle.so", true);
+            // LTW selects its EGL implementation when GLFW first loads it in the game process.
+            boolean useDeviceDriver = deviceGles && !appDirs.isPreview() && GameBuild.TOUCH_BUILD.equals(version);
+            Os.setenv("LIBGL_EGL", useDeviceDriver ? "libEGL.so" : "libEGL_angle.so", true);
         } catch (Exception e) {
             throw new RuntimeException(e);
         }

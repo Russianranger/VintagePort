@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">VintagePort</string>
     <string name="two_sided_blocks">Fix missing block faces (next launch)</string>
+    <string name="device_gles">Use device OpenGL ES (experimental)</string>
     <string name="error">Error</string>
     <string name="extract_runtime">Unpacking files. Please do not turn off your device</string>
     <string name="require_game_copy">Please download a copy of Vintage Story 1.22.7 (Linux version: vs_client_linux-*.tar.gz) from the Client Area and then select it in your file manager using the button below.\n\n This application is EXPERIMENTAL and you may find BUGS or it may NOT WORK FOR YOU AT ALL.</string>
