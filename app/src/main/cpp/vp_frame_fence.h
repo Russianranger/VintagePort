@@ -99,9 +99,20 @@ static inline void vpPollFence(VpFenceProbe *p, VpFrameStats *s, int64_t swapNs,
     p->sync = NULL;
 }
 
+// Two timeouts mean this sample was still queued at the following swap.
+// The count survives completion until the next sample starts. A disabled
+// probe must not hold the limiter in its fallback path.
+static inline bool vpFenceBacklogged(const VpFenceProbe *p)
+{
+    return p->create && p->pending >= 2;
+}
+
 static inline void vpFenceBeforeSwap(VpFenceProbe *p, VpFrameStats *s, void *context,
                                      int64_t (*clockNs)(void))
 {
+    // The first swap only establishes the time base in vpRecordFrame.
+    // Sample from the first counted interval so slow-swap totals agree.
+    if (!s->last) return;
     if (!p->initialized) vpInitFence(p, context);
     if (!p->create) return;
     vpPollFence(p, s, 0, clockNs);

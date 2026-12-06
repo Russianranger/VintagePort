@@ -7,7 +7,7 @@ client=$(realpath -- "${1:?Pass the extracted Vintage Story 1.22.7 Linux client 
 input=$(realpath -- "${2:-$here/../../app/src/main/assets/touchcontroller.tgz}")
 runtime=${DOTNET_RUNTIME:-dotnet}
 stock=034283e7e9d98eae45ee63005576fd89badc3c995b531cc4c3fe46f3eb2d3296
-patched=12813d6b52b0da828242844defb190e742280dd85719103ee7fea9953f79bb4e
+patched=52efc5cb90e559adfa1a31e92abba78879a550e8681ec256c658d87e6633ec0b
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"

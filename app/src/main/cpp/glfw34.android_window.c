@@ -447,7 +447,8 @@ void android_destroy_window(void) {
 // including its current-context checks, Android surface switch and real swap.
 static void (*swapEGL)(_GLFWwindow *);
 static bool stockPacing;
-static int64_t frameDeadline, lastPacingWait, lastSwapNs, retrySurfaceAt;
+static int64_t retrySurfaceAt;
+static VpFramePacer pacer;
 static unsigned failedBinds;
 static VpFrameStats frameStats;
 static VpTimestampProbe timestamps;
@@ -485,7 +486,7 @@ static void reportFrames(VpFrameStats *s)
         snprintf(hi, sizeof(hi), "%.3f", s->fenceUpperNs / 1e6 / s->fenceSamples);
     }
     printf("VintagePort frames mode=%s frames=%u seconds=%.3f fps=%.2f p95Ms=%.3f p99Ms=%.3f "
-           "overBudget=%u over25ms=%u swapMs=%.3f pacingMs=%.3f rebinds=%u gpuTailMs=%s gpuSamples=%u "
+           "overBudget=%u over25ms=%u under10ms=%u swapMs=%.3f pacingMs=%.3f rebinds=%u gpuTailMs=%s gpuSamples=%u "
            "maxMs=%.3f over50ms=%u over100ms=%u swapP95Ms=%.3f swapP99Ms=%.3f swapMaxMs=%.3f "
            "swapOver8ms=%u workMs=%.3f workP95Ms=%.3f workP99Ms=%.3f workMaxMs=%.3f "
            "swapHitches=%u workHitches=%u pacingHitches=%u submitWaits=%u submitWaitMs=%.3f "
@@ -495,7 +496,7 @@ static void reportFrames(VpFrameStats *s)
            "renderTid=%ld renderCpuMs=%s uptimeMs=%" PRId64 "\n",
            stockPacing ? "stock" : "60", s->count, (s->last - s->start) / 1e9,
            s->count * 1e9 / (s->last - s->start), vpPercentileMs(s->intervals, s->count, 95),
-           vpPercentileMs(s->intervals, s->count, 99), s->overBudget, s->over25ms,
+           vpPercentileMs(s->intervals, s->count, 99), s->overBudget, s->over25ms, s->under10ms,
            s->swapNs / 1e6 / s->count, s->waitNs / 1e6 / s->count, s->rebinds, tail, s->gpuSamples,
            s->intervals[s->count - 1] / 1e6, s->over50ms, s->over100ms,
            vpPercentileMs(s->swaps, s->count, 95), vpPercentileMs(s->swaps, s->count, 99),
@@ -530,13 +531,10 @@ static bool hasWindowSurface(_GLFWwindow *window)
 
 static void swapPresentation(_GLFWwindow *window)
 {
-    int64_t submitWait = 0;
+    int64_t submitWait = 0, submitTarget = 0;
     if (hasWindowSurface(window) && !surfaceGeometryDirty) {
-        if (!stockPacing && !lastPacingWait && lastSwapNs <= 1000000) {
-            int64_t target = vpSubmitTarget(frameDeadline, frameStats.last, lastSwapNs,
-                                            lastPacingWait, monotonicNs());
-            if (target) submitWait = sleepUntil(target);
-        }
+        if (!stockPacing) submitTarget = vpSubmitTarget(&pacer);
+        if (submitTarget) submitWait = sleepUntil(submitTarget);
         if (hasWindowSurface(window) && !surfaceGeometryDirty) {
             vpProbeFrame(&timestamps, &frameStats, _glfw.egl.display, window->context.egl.surface);
             if (!timestamps.next)
@@ -557,8 +555,7 @@ static void swapPresentation(_GLFWwindow *window)
             frameStats.submitWaits++;
             frameStats.submitWaitNs += submitWait;
         }
-        lastSwapNs = end - before;
-        if (vpRecordFrame(&frameStats, end, lastSwapNs, lastPacingWait + submitWait))
+        if (vpRecordFrame(&frameStats, end, end - before, pacer.waitNs + submitWait))
             reportFrames(&frameStats);
         if (stockPacing) return;
     } else if (window->android.mode == GLFW_ANDROID_WINDOW_MODE_SURFACE) {
@@ -568,8 +565,9 @@ static void swapPresentation(_GLFWwindow *window)
 
     // EGL has already acknowledged any surface teardown. A pbuffer has no
     // display backpressure, so limit it to 20 Hz while letting the game tick.
-    frameDeadline = vpNextDeadline(frameDeadline, end, visible ? VP_FRAME_NS : VP_BACKGROUND_NS);
-    lastPacingWait = visible && submitWait ? 0 : sleepUntil(frameDeadline);
+    int64_t target = vpPostTarget(&pacer, end, end - before, visible,
+                                  vpFenceBacklogged(&fenceProbe), submitTarget != 0);
+    pacer.waitNs = target ? sleepUntil(target) : 0;
 }
 
 static void releaseBoundWindow(void)
@@ -1143,7 +1141,7 @@ EGLSurface _glfwManageEglSurfaceAndroid(_GLFWwindow* window) {
     if (window == surfaceOwner) {
         if (!target) releaseBoundWindow();
         timestamps = (VpTimestampProbe){0};
-        if (!keepPbuffer) frameDeadline = lastPacingWait = 0;
+        if (!keepPbuffer) pacer = (VpFramePacer){0};
     }
 
     EGLDisplay  display = _glfw.egl.display;
@@ -1160,7 +1158,7 @@ EGLSurface _glfwManageEglSurfaceAndroid(_GLFWwindow* window) {
             if (keepPbuffer) eglDestroySurface(display, oldSurface);
             if (window->android.mode != GLFW_ANDROID_WINDOW_MODE_SURFACE) {
                 vpResetFrameStats(&frameStats, 0);
-                frameDeadline = lastPacingWait = 0;
+                pacer = (VpFramePacer){0};
             }
             frameStats.rebinds++;
             retrySurfaceAt = failedBinds = 0;

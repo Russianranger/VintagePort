@@ -11,6 +11,7 @@ internal static class MeshAccounting
     public static void Apply(ModuleDefinition module)
     {
         MakeLoggerSymbolIndependent(module);
+        Handbook.Apply(module);
         var pool = module.GetType("Vintagestory.API.Client.MeshDataPool");
         var location = module.GetType("Vintagestory.API.Client.ModelDataPoolLocation");
         var insert = pool.Methods.Single(m => m.Name == "InsertAt");

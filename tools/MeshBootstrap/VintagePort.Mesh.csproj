@@ -11,6 +11,7 @@
   <ItemGroup>
     <!-- Loaded through the 1.22.7 client's existing Lib/Mono.Cecil.dll. -->
     <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+    <Compile Include="../TouchOverlayPatch/Handbook.cs" Link="Handbook.cs" />
     <Compile Include="../TouchOverlayPatch/MeshAccounting.cs" Link="MeshAccounting.cs" />
   </ItemGroup>
 </Project>

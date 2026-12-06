@@ -90,6 +90,11 @@ static void testFence(void)
     VpFrameStats stats = {0};
     VpFenceProbe p = { .initialized = true, .current = current, .create = create,
                        .check = check, .destroy = destroy, .context = &mockContext };
+    // The first swap is a timing baseline, even if EGL takes over 8 ms.
+    vpFenceBeforeSwap(&p, &stats, current(), mockClock);
+    vpPollFence(&p, &stats, 9000000, mockClock);
+    assert(!vpRecordFrame(&stats, 1000000000, 9000000, 0));
+    assert(!creations && !stats.swapOver8ms && !stats.fenceSlowSamples);
     // Only the exact native context may touch a probe.
     p.context = NULL;
     vpFenceBeforeSwap(&p, &stats, current(), mockClock);
@@ -108,11 +113,14 @@ static void testFence(void)
     answer = VP_GL_TIMEOUT_EXPIRED;
     clockValue += 1000000;
     vpPollFence(&p, &stats, 9000000, mockClock); // At return.
+    assert(!vpFenceBacklogged(&p)); // Still pending on return is normal.
     clockValue += 8000000;
     vpFenceBeforeSwap(&p, &stats, current(), mockClock); // At next swap.
+    assert(vpFenceBacklogged(&p));
     answer = VP_GL_CONDITION_SATISFIED;
     clockValue += 3000000;
     vpPollFence(&p, &stats, 0, mockClock);
+    assert(vpFenceBacklogged(&p));
     assert(stats.fenceSlowSamples == 2 && stats.fenceSlowPending == 1);
     assert(stats.fenceSamples == 2 && stats.fencePendingReturn == 1 && stats.fencePendingNext == 1);
     assert(stats.fenceLowerNs == 9000000 && stats.fenceUpperNs == 14000000);
@@ -125,12 +133,95 @@ static void testFence(void)
     vpFenceBeforeSwap(&p, &stats, current(), mockClock);
     answer = 0x911D; // GL_WAIT_FAILED disables the probe for this surface.
     vpPollFence(&p, &stats, 0, mockClock);
+    assert(!vpFenceBacklogged(&p));
     assert(!p.create && !p.sync && stats.fenceErrors == 1 && deletions == creations);
     p.create = create;
     p.cooldown = 0;
     vpFenceBeforeSwap(&p, &stats, current(), mockClock);
     vpResetFence(&p);
     assert(!p.sync && !p.initialized && deletions == creations);
+}
+
+// Deterministic equivalents of the renderer clock and sleep cutoff. Times are
+// synthetic. This checks the deadline policy, not device FPS or presentation.
+typedef struct {
+    VpFramePacer pacer;
+    int64_t end, now, jitter, minInterval, maxInterval;
+    unsigned before, after, hitches;
+} Trace;
+
+static int64_t waitTime(int64_t target, int64_t now)
+{
+    return target - now > 250000 ? target - now : 0;
+}
+
+static void step(Trace *t, int64_t work, int64_t swap, bool backlog)
+{
+    int64_t target = vpSubmitTarget(&t->pacer);
+    t->now += work;
+    int64_t before = waitTime(target, t->now);
+    t->now += before + swap;
+    int64_t interval = t->now - t->end;
+    if (!t->minInterval || interval < t->minInterval) t->minInterval = interval;
+    if (interval > t->maxInterval) t->maxInterval = interval;
+    t->jitter += llabs(interval - VP_FRAME_NS);
+    t->hitches += interval > 25000000;
+    t->end = t->now;
+    int64_t post = vpPostTarget(&t->pacer, t->end, swap, true, backlog, target != 0);
+    assert(!before || (!post && !t->pacer.waitNs));
+    t->pacer.waitNs = waitTime(post, t->now);
+    t->now += t->pacer.waitNs;
+    t->before += before > 0;
+    t->after += t->pacer.waitNs > 0;
+}
+
+static void testPacer(void)
+{
+    const int64_t start = 1000000000, quick = 500000;
+    Trace t = { .pacer.deadline = start, .now = start, .end = start };
+    assert(!vpSubmitTarget(&(VpFramePacer){0}));
+    // Alternate light and heavy work with 0.5 ms swaps as in quiet windows.
+    // Post-wait-only pacing carries 6.17 ms over to the 19 ms frame, producing
+    // 25.17 ms intervals on every other swap. Check both sides of the target.
+    for (int i = 0; i < 600; i++) {
+        if (i < VP_FAST_SWAPS) assert(!vpSubmitTarget(&t.pacer));
+        step(&t, i % 2 ? 18500000 : 10000000, quick, false);
+    }
+    assert(t.before == 297 && t.after == 3 && t.hitches == 3);
+    assert(t.minInterval >= 10000000 && t.maxInterval < 26000000);
+    assert(t.jitter / 600 < 2500000);
+    assert(llabs(t.end - start - 600 * VP_FRAME_NS) < VP_FRAME_NS);
+
+    // The first blocking swap disengages pre-wait. A sampled backlog does
+    // the same even when the driver hands frames straight back to us.
+    step(&t, 14000000, 8200000, false);
+    assert(!vpSubmitTarget(&t.pacer) && !t.pacer.fastSwaps);
+    unsigned before = t.before, after = t.after;
+    for (int i = 0; i < 120; i++) step(&t, 13900000, 8200000, false);
+    assert(t.before == before && t.after == after); // EGL already exceeds 16.67 ms.
+    for (int i = 0; i < 120; i++) step(&t, 12000000, quick, true);
+    assert(t.before == before && !t.pacer.fastSwaps);
+    for (int i = 0; i < VP_FAST_SWAPS; i++) step(&t, 12000000, quick, false);
+    assert(t.pacer.waitNs && !vpSubmitTarget(&t.pacer)); // No double sleep on transition.
+    step(&t, 15000000, quick, false);
+    assert(vpSubmitTarget(&t.pacer) == t.pacer.deadline + VP_FRAME_NS - VP_SWAP_RESERVE_NS);
+    step(&t, 12000000, quick, true);
+    assert(!vpSubmitTarget(&t.pacer) && !t.pacer.fastSwaps);
+
+    // A long menu event rebases the clock. A very short follow-up cannot
+    // produce a burst, nor can it cause accumulated drift at 60 Hz.
+    for (int i = 0; i < VP_FAST_SWAPS; i++) step(&t, 15000000, quick, false);
+    step(&t, 1600000000, quick, false);
+    int64_t anchor = t.end;
+    assert(t.pacer.deadline == anchor);
+    for (int i = 0; i < 600; i++) {
+        step(&t, i % 2 ? 13000000 : 500000, quick, false);
+        assert(t.end == anchor + (i + 1) * VP_FRAME_NS - VP_SWAP_RESERVE_NS + quick);
+    }
+    int64_t deadline = t.pacer.deadline;
+    assert(vpPostTarget(&t.pacer, t.end + 100000, 100000, false, false, false)
+           == deadline + VP_BACKGROUND_NS);
+    assert(!vpSubmitTarget(&t.pacer) && !t.pacer.fastSwaps);
 }
 
 int main(void)
@@ -148,12 +239,7 @@ int main(void)
     assert(target == now + VP_FRAME_NS);
     assert(vpNextDeadline(target, target + 1000000, VP_FRAME_NS) == now + 2 * VP_FRAME_NS);
 
-    // Only shift wait time to before a burst when the 60 Hz budget permits.
-    assert(vpSubmitTarget(now, now, 500000, 0, now + 6000000) == now + VP_FRAME_NS - 2000000);
-    assert(!vpSubmitTarget(now, now, 500000, 1, now + 6000000)); // Already paced.
-    assert(!vpSubmitTarget(now, now, 2000000, 0, now + 6000000)); // Driver throttled.
-    assert(!vpSubmitTarget(now, now, 500000, 0, now + 9000000)); // Insufficient headroom.
-    assert(!vpSubmitTarget(0, 0, 0, 0, now)); // First frame.
+    testPacer();
     VpFrameStats stats = {0};
     assert(!vpRecordFrame(&stats, now, 0, 0));
     for (int i = 1; i <= 600; i++) {
@@ -173,7 +259,7 @@ int main(void)
     vpRecordFrame(&stats, now, 0, 0);
     for (int i = 100; i > 0; i--) vpRecordFrame(&stats, now += i * 1000000, 0, 0);
     qsort(stats.intervals, stats.count, sizeof(stats.intervals[0]), vpCompareInterval);
-    assert(stats.overBudget == 84 && stats.over25ms == 75);
+    assert(stats.overBudget == 84 && stats.over25ms == 75 && stats.under10ms == 9);
     assert(vpPercentileMs(stats.intervals, stats.count, 95) == 95 && vpPercentileMs(stats.intervals, stats.count, 99) == 99);
 
     VpTimestampProbe probe = {0};

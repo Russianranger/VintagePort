@@ -11,7 +11,10 @@ internal static class RenderWork
     public static void Apply(ModuleDefinition module)
     {
         var stock = StockSwitch(module);
-        GuardUploads(module.GetType(Client + "ShaderProgramBase"), stock);
+        var shader = module.GetType(Client + "ShaderProgramBase");
+        GuardUploads(shader, stock);
+        GuardShaderSetup(shader, stock);
+        GuardVisibilityWork(module, stock);
         var platform = module.GetType(Client + "ClientPlatformWindows");
 
         // The sealed Windows backend (also used on Android) restores Primary and
@@ -59,6 +62,101 @@ internal static class RenderWork
             throw new InvalidDataException("Unexpected bilateral blur uniforms.");
         var setter = post.Body.Instructions.First(i => i.Offset > sizes[1].Offset && Calls(i, "Uniform"));
         SkipDuplicate(post, sizes[1].Previous, setter, stock);
+    }
+
+    // OrderedDictionary.GetEnumerator boxes a List enumerator, even when a shader
+    // has no uniform buffers. Query the live list on every Use/Stop so modded
+    // buffers still bind/unbind in order and the original finally still runs.
+    private static void GuardShaderSetup(TypeDefinition shader, FieldDefinition stock)
+    {
+        foreach (string name in new[] { "Use", "Stop" })
+        {
+            var method = shader.Methods.Single(m => m.Name == name);
+            var get = method.Body.Instructions.Single(i => Calls(i, "GetEnumerator"));
+            var finish = method.Body.ExceptionHandlers.Single().HandlerEnd;
+            if (get.Previous.Operand is not FieldReference { Name: "ubos" } ubos ||
+                (name == "Use" ? finish.OpCode != OpCodes.Ret : finish.Next.Operand is not FieldReference { Name: "CurrentShaderProgram" }))
+                throw new InvalidDataException("Unexpected uniform buffer loop.");
+            var count = new MethodReference("get_Count", shader.Module.TypeSystem.Int32, ubos.FieldType) { HasThis = true };
+            var il = method.Body.GetILProcessor();
+            il.InsertBefore(get, il.Create(OpCodes.Ldsfld, stock));
+            il.InsertBefore(get, il.Create(OpCodes.Brtrue_S, get));
+            il.InsertBefore(get, il.Create(OpCodes.Dup));
+            il.InsertBefore(get, il.Create(OpCodes.Callvirt, count));
+            il.InsertBefore(get, il.Create(OpCodes.Brtrue_S, get));
+            il.InsertBefore(get, il.Create(OpCodes.Pop));
+            il.InsertBefore(get, il.Create(OpCodes.Br_S, finish));
+        }
+
+        // With shadows, fogandlight.fsh and fogandlight.vsh both send the same
+        // view limits. When both are present, retain the last pair of writes.
+        // No draws, textures, or mod callbacks occur between these two pairs.
+        var use = shader.Methods.Single(m => m.Name == "Use");
+        var pairs = use.Body.Instructions.Where(i => i.Operand is "viewDistance").ToArray();
+        var vertex = use.Body.Instructions.Single(i => i.Operand is "fogandlight.vsh");
+        var first = pairs[0].Previous;
+        if (pairs.Length != 2 || first.Offset != 0x0159 || pairs[1].Offset != 0x0243 ||
+            vertex.Previous.Operand is not FieldReference { Name: "includes" } includes ||
+            vertex.Next.Operand is not MethodReference { Name: "Contains" } contains ||
+            !Calls(vertex.Previous.Previous.Previous, "Uniform"))
+            throw new InvalidDataException("Unexpected shadow view uniforms.");
+        var setup = use.Body.GetILProcessor();
+        setup.InsertBefore(first, setup.Create(OpCodes.Ldsfld, stock));
+        setup.InsertBefore(first, setup.Create(OpCodes.Brtrue_S, first));
+        setup.InsertBefore(first, setup.Create(OpCodes.Ldarg_0));
+        setup.InsertBefore(first, setup.Create(OpCodes.Ldfld, includes));
+        setup.InsertBefore(first, setup.Create(OpCodes.Ldstr, "fogandlight.vsh"));
+        setup.InsertBefore(first, setup.Create(OpCodes.Callvirt, contains));
+        setup.InsertBefore(first, setup.Create(OpCodes.Brtrue_S, vertex.Previous.Previous));
+    }
+
+    // The visibility worker flood-fills up to 32^3 blocks per loaded chunk.
+    // Preserve the exact connectivity rules. Only stop once a *single*
+    // connected component already reaches all 6 faces (all 15 pairs).
+    private static void GuardVisibilityWork(ModuleDefinition module, FieldDefinition stock)
+    {
+        var type = module.GetType(Client + "SystemChunkVisibilityCalc");
+        var scan = type.Methods.Single(m => m.Name == "RegenTraversabilityGraph");
+        var ops = scan.Body.Instructions.ToDictionary(i => i.Offset);
+        if (!Calls(ops[0x0039], "setFullyTraversable") || !Calls(ops[0x004b], "Clear") ||
+            !Calls(ops[0x00a3], "Enqueue") || !Calls(ops[0x00b3], "Dequeue") ||
+            ops[0x00b8].OpCode != OpCodes.Stloc_S || ops[0x016e].OpCode != OpCodes.Stloc_3 ||
+            !Calls(ops[0x01c6], "connectFacesAndSetTraversable") ||
+            ops[0x01e2].Operand is not FieldReference { Name: "traversabilityFresh" })
+            throw new InvalidDataException("Unexpected chunk visibility traversal.");
+        var il = scan.Body.GetILProcessor();
+        void Before(int offset, params Instruction[] code)
+        {
+            foreach (var op in code) il.InsertBefore(ops[offset], op);
+        }
+        // The queue is empty at each new component. Process the seed directly
+        // instead of queueing it just to dequeue it, especially in solid rock.
+        Before(0x009b,
+            il.Create(OpCodes.Ldsfld, stock),
+            il.Create(OpCodes.Brtrue_S, ops[0x009b]),
+            il.Create(OpCodes.Ldloc, (VariableDefinition)ops[0x00a1].Operand),
+            il.Create(OpCodes.Br_S, ops[0x00b8]));
+        // No exits means this component cannot contribute any face pairs.
+        Before(0x01c3,
+            il.Create(OpCodes.Ldloc_3),
+            il.Create(OpCodes.Brtrue_S, ops[0x01c3]),
+            il.Create(OpCodes.Ldsfld, stock),
+            il.Create(OpCodes.Brfalse_S, ops[0x01cb]));
+        // On saturation drain the scratch queue and use the game's own full
+        // connectivity routine. The next scan uses a new visited generation.
+        Before(0x016f,
+            il.Create(OpCodes.Ldloc_3),
+            il.Create(OpCodes.Ldc_I4_S, (sbyte)63),
+            il.Create(OpCodes.Bne_Un_S, ops[0x016f]),
+            il.Create(OpCodes.Ldsfld, stock),
+            il.Create(OpCodes.Brtrue_S, ops[0x016f]),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, (FieldReference)ops[0x0046].Operand),
+            il.Create(OpCodes.Callvirt, (MethodReference)ops[0x004b].Operand),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldloc_0),
+            il.Create(OpCodes.Call, (MethodReference)ops[0x0039].Operand),
+            il.Create(OpCodes.Br, ops[0x01e0]));
     }
 
     private static bool Calls(Instruction i, string name) => i.Operand is MethodReference m && m.Name == name;
@@ -130,7 +228,7 @@ internal static class RenderWork
         il.Emit(OpCodes.Dup);
         il.Emit(OpCodes.Stsfld, stock);
         il.Emit(OpCodes.Brtrue_S, original);
-        il.Emit(OpCodes.Ldstr, "VintagePort render skipping inactive uniforms and redundant framebuffer state");
+        il.Emit(OpCodes.Ldstr, "VintagePort render skipping redundant shader, framebuffer and chunk visibility work");
         il.Emit(OpCodes.Br_S, log);
         il.Append(original);
         il.Append(log);

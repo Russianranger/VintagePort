@@ -4,10 +4,31 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 
 var helper = Assembly.LoadFrom(Path.Combine(AppContext.BaseDirectory, "VintagePort.Mesh.dll"));
 var type = helper.GetType("VintagePort.GcSampling", throwOnError: true);
 var start = type.GetMethod("Start", BindingFlags.Static | BindingFlags.Public);
+// Inspect the actual Android assembly metadata without loading or executing it.
+using (var stream = File.OpenRead(args[0]))
+using (var pe = new PEReader(stream))
+{
+    var metadata = pe.GetMetadataReader();
+    if (!metadata.TypeDefinitions.Select(metadata.GetTypeDefinition)
+        .Any(t => metadata.GetString(t.Namespace) == "Mono" && metadata.GetString(t.Name) == "RuntimeStructs"))
+        throw new Exception("Recheck GC pause support on this Android runtime.");
+}
+
+const BindingFlags Hidden = BindingFlags.Static | BindingFlags.NonPublic;
+var pause = type.GetMethod("ReadPauseUs", Hidden);
+var delta = type.GetMethod("Delta", Hidden);
+long Delta(long now, long last) => (long)delta.Invoke(null, new object[] { now, last });
+if ((long)pause.Invoke(null, new object[] { true }) != -1 ||
+    Delta(-1, -1) != -1 || Delta(-1, 200) != -1 || Delta(300, -1) != -1 ||
+    Delta(10, 12) != -1 || Delta(10, 10) != 0 || Delta(99, 10) != 89)
+    throw new Exception("A missing or reset counter must never look like a measured pause.");
+
 var original = Console.Out;
 using var log = new Capture();
 Console.SetOut(log);
@@ -42,7 +63,7 @@ try
         throw new Exception("Unexpected output after sampler disposal: " + extra);
 }
 finally { Console.SetOut(original); }
-Console.WriteLine("PASS  Packaged GC sampler reports allocations, collections and pause time, then stops.");
+Console.WriteLine("PASS  Android Mono marker, unavailable and reset handling, CoreCLR timer counters and disposal.");
 
 sealed class Capture : StringWriter
 {

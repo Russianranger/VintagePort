@@ -29,17 +29,28 @@ internal sealed class GcSampling : IDisposable
 
     private readonly record struct Snapshot(long Ms, long Allocated, long PauseUs, int Gen0, int Gen1, int Gen2);
 
+    // Android's packaged .NET 10 Mono implements GetTotalPauseDuration as
+    // TimeSpan.Zero. IsAndroid() is false on this runtime and Mono.Runtime
+    // is absent. Mono.RuntimeStructs is in the shipped core library.
+    private static readonly bool IsMono =
+        typeof(object).Assembly.GetType("Mono.RuntimeStructs") != null || Type.GetType("Mono.Runtime") != null;
+
+    private static long ReadPauseUs(bool mono)
+    {
+        if (mono) return -1; // The native device sample measures world-stop intervals separately.
+        try { return GC.GetTotalPauseDuration().Ticks / 10; }
+        catch (NotSupportedException) { return -1; }
+        catch (NotImplementedException) { return -1; }
+    }
+
     private static Snapshot Read()
     {
-        long allocated = -1, pause = -1;
+        long allocated = -1;
         try { allocated = GC.GetTotalAllocatedBytes(precise: false); }
         catch (NotSupportedException) { }
         catch (NotImplementedException) { }
-        try { pause = GC.GetTotalPauseDuration().Ticks / 10; }
-        catch (NotSupportedException) { }
-        catch (NotImplementedException) { }
         return new Snapshot((long)(Stopwatch.GetTimestamp() * (1000.0 / Stopwatch.Frequency)),
-            allocated, pause, GC.CollectionCount(0), GC.MaxGeneration >= 1 ? GC.CollectionCount(1) : -1,
+            allocated, ReadPauseUs(IsMono), GC.CollectionCount(0), GC.MaxGeneration >= 1 ? GC.CollectionCount(1) : -1,
             GC.MaxGeneration >= 2 ? GC.CollectionCount(2) : -1);
     }
 

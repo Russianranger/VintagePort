@@ -9,8 +9,8 @@ namespace VintagePort;
 public static class MeshBootstrap
 {
     private const string Stock = "034283E7E9D98EAE45EE63005576FD89BADC3C995B531CC4C3FE46F3EB2D3296";
-    private const string Optimized = "12813D6B52B0DA828242844DEFB190E742280DD85719103EE7FEA9953F79BB4E";
-    private static readonly Guid OptimizedId = new("7066be3d-4e4d-4623-a145-24ed7ddd6f88");
+    private const string Optimized = "52EFC5CB90E559ADFA1A31E92ABBA78879A550E8681EC256C658D87E6633EC0B";
+    private static readonly Guid OptimizedId = new("80622bdc-1a38-42c6-af12-7ab17ceadcb6");
     private static bool prepared;
 
     // TouchController is also a game mod. Even its assembly attributes reference

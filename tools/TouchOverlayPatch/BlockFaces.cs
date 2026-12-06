@@ -53,6 +53,7 @@ internal static class BlockFaces
         IdleWorkers.Apply(module);
         GroundDrops.Apply(module);
         RenderWork.Apply(module);
+        PhaseHooks.Apply(module);
 
         using var output = new MemoryStream();
         module.Write(output, new WriterParameters { DeterministicMvid = true, Timestamp = 0 });

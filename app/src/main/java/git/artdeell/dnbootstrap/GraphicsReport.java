@@ -44,6 +44,9 @@ final class GraphicsReport {
                 + "Uptime is monotonic milliseconds. Match overlapping intervals across sample types.\n"
                 + "Threads show up to six TIDs/roles/CPU percentages present in both snapshots. Match renderTid in frames.\n"
                 + "renderCpuMs is CPU time over the interval. GPU fence lower/upper values bound the time from submission to completion.\n"
+                + "phases sums managed wall time in microseconds outside SwapBuffers. detail highlights long intervals and handbook transitions.\n"
+                + "dispatchUs includes input. setupUs includes game waits. updateUs includes the client tick. simulation is concurrent server work.\n"
+                + "Device gcPauseUs measures time managed threads were fully stopped. gcPauseMaxEndMs is uptime at the longest stop's end.\n"
                 + "GC heapBytes is a snapshot. Allocation, collection and pause counters are deltas. -1 means unavailable.\n"
                 + "Chunk upload, sort and batch times are microseconds. Batches include sorting and uploads. Peaks are per interval.\n");
         File[] files = {
@@ -67,6 +70,8 @@ final class GraphicsReport {
                     if (line.startsWith("VintagePort frames ") || line.startsWith("VintagePort device ")
                             || line.startsWith("VintagePort draws ") || line.startsWith("VintagePort mesh ")
                             || line.startsWith("VintagePort threads ") || line.startsWith("VintagePort gc ")
+                            || line.startsWith("VintagePort phases ") || line.startsWith("VintagePort detail ")
+                            || line.startsWith("VintagePort simulation ")
                             || line.startsWith("VintagePort chunks ") || line.startsWith("VintagePort drops ")
                             || line.startsWith("VintagePort render ") || line.startsWith("VintagePort performance ")
                             || line.startsWith("VintagePort startup ") || line.startsWith("[middle of log omitted]"))

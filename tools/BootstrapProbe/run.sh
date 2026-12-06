@@ -31,7 +31,7 @@ sha256sum VintagestoryLib.dll VintagestoryAPI.dll TouchController.VintagestoryLi
 
 for mode in original two-sided; do
     for stock in 0 1; do
-        VINTAGEPORT_STOCK_MESH="$stock" VINTAGEPORT_BLOCK_FACES="$mode" "${DOTNET_RUNTIME:-dotnet}" VintagePort.Mesh.dll
+        VINTAGEPORT_STOCK_MESH="$stock" VINTAGEPORT_STOCK_RENDER="$stock" VINTAGEPORT_BLOCK_FACES="$mode" "${DOTNET_RUNTIME:-dotnet}" VintagePort.Mesh.dll
         sha256sum --check --quiet before.sha256
     done
 done

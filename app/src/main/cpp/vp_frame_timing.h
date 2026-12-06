@@ -20,18 +20,39 @@ static inline int64_t vpNextDeadline(int64_t previous, int64_t now, int64_t peri
     return !previous || now > next + 1000000 ? now : next;
 }
 
-// A fast frame immediately following a missed deadline can enter the queue
-// almost on top of its predecessor. Move the existing wait in front of that
-// submission only when EGL returned quickly and over half a frame is free.
-// Reserve 2 ms for the swap. Never pre-wait on a paced or driver-bound frame.
-static inline int64_t vpSubmitTarget(int64_t deadline, int64_t lastEnd, int64_t lastSwap,
-                                     int64_t lastWait, int64_t now)
+typedef struct {
+    int64_t deadline, waitNs;
+    unsigned fastSwaps;
+} VpFramePacer;
+
+#define VP_FAST_SWAPS 6
+#define VP_SWAP_RESERVE_NS INT64_C(2000000)
+
+// A post-swap sleep stretches the NEXT swap interval by the slack in this
+// frame. With variable game work, even a 19 ms frame can then exceed 25 ms.
+// After 100 ms of fast swaps at 60 Hz, move the existing wait to just before
+// submission. Only change phases when no post-swap sleep was carried over.
+static inline int64_t vpSubmitTarget(const VpFramePacer *p)
 {
-    int64_t next = deadline + VP_FRAME_NS;
-    if (!deadline || !lastEnd || lastWait || lastSwap > 1000000 ||
-        now < lastEnd || now - lastEnd >= VP_FRAME_NS / 2 || next - now < VP_FRAME_NS / 2)
-        return 0;
-    return next - 2000000;
+    if (!p->deadline || p->waitNs || p->fastSwaps < VP_FAST_SWAPS) return 0;
+    return p->deadline + VP_FRAME_NS - VP_SWAP_RESERVE_NS;
+}
+
+// Update once per swap. Keep advancing the same absolute deadline, including
+// when the pre-swap target was already past. Never sleep on both sides of a
+// swap. A slow swap or evidence of queued GPU work revokes the fast path.
+static inline int64_t vpPostTarget(VpFramePacer *p, int64_t end, int64_t swapNs,
+                                    bool visible, bool gpuBacklog, bool pacedBefore)
+{
+    p->deadline = vpNextDeadline(p->deadline, end, visible ? VP_FRAME_NS : VP_BACKGROUND_NS);
+    if (!visible || gpuBacklog || swapNs > 1000000) p->fastSwaps = 0;
+    else if (p->fastSwaps < VP_FAST_SWAPS) p->fastSwaps++;
+
+    // Enter the new phase at a natural near-miss. The next pre-swap target
+    // accounts for any unused reserve, so there is no catch-up burst.
+    if (visible && (pacedBefore ||
+        (p->fastSwaps == VP_FAST_SWAPS && p->deadline - end <= VP_SWAP_RESERVE_NS))) return 0;
+    return p->deadline;
 }
 
 // Retry on subsequent render iterations. A new Surface callback immediately
@@ -43,7 +64,7 @@ static inline int64_t vpSurfaceRetryDelay(unsigned failures)
 
 typedef struct {
     int64_t start, last, swapNs, waitNs, gpuTailNs;
-    unsigned count, overBudget, over25ms, rebinds, gpuSamples;
+    unsigned count, overBudget, under10ms, over25ms, rebinds, gpuSamples;
     int64_t workNs, fenceLowerNs, fenceUpperNs, submitWaitNs, cpuStart;
     long renderTid;
     unsigned submitWaits;
@@ -80,6 +101,7 @@ static inline bool vpRecordFrame(VpFrameStats *s, int64_t now, int64_t swapNs, i
     s->swapNs += swapNs;
     s->waitNs += waitNs;
     s->overBudget += interval > VP_FRAME_NS;
+    s->under10ms += interval < 10000000;
     s->swapOver8ms += swapNs > 8000000;
     s->over50ms += interval > 50000000;
     s->over100ms += interval > 100000000;

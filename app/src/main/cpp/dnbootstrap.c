@@ -14,6 +14,7 @@
 #include "libnethost.h"
 #include <android/looper.h>
 #include "vp_thread_usage.h"
+#include "vp_gc_pause.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, __FILE_NAME__, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, __FILE_NAME__, __VA_ARGS__)
@@ -46,10 +47,13 @@ static void init_logger() {
 JNIEXPORT void JNICALL
 Java_git_artdeell_dnbootstrap_PerformanceSampler_record(JNIEnv *env, jclass clazz,
             jlong uptime, jlong interval, jlong cpu, jint thermal) {
+    VpGcSample gc = vp_gc_sample(uptime, interval);
     vp_threads_sample((long long)uptime, (long long)interval);
     if (interval <= 0 || cpu < 0) return;
-    printf("VintagePort device uptimeMs=%lld intervalMs=%lld cpuMs=%lld cpuPct=%.1f thermalStatus=%d\n",
-           (long long)uptime, (long long)interval, (long long)cpu, 100.0 * cpu / interval, thermal);
+    printf("VintagePort device uptimeMs=%lld intervalMs=%lld cpuMs=%lld cpuPct=%.1f thermalStatus=%d"
+           " gcPauses=%lld gcPauseUs=%lld gcPauseMaxUs=%lld gcPauseMaxEndMs=%lld\n",
+           (long long)uptime, (long long)interval, (long long)cpu, 100.0 * cpu / interval, thermal,
+           gc.count, gc.total_us, gc.max_us, gc.max_end_ms);
 }
 
 static int dnb_find_hostfxr(const char* dotnet_root, char_t path_buf[PATH_MAX]) {
@@ -92,6 +96,7 @@ static int dnb_run_v2(void* hostfxr_ptr, const char* dotnetRoot, bool use_touch)
 
     LOGI("dotnetRoot: %s appPath: %s", dotnetRoot, appPath);
     pthread_setname_np(pthread_self(), "dnb main thread");
+    if (use_touch && stock && strcmp(stock, "0") == 0) vp_gc_install(dotnetRoot);
     int rc = main_startupinfo_fn(argc, argv, hostPath, dotnetRoot, appPath);
     LOGI("hostfxr done: %x", rc);
     return rc;

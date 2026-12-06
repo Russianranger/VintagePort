@@ -39,7 +39,7 @@ internal static class Program
             throw new InvalidDataException($"Wrong API loaded from {path}: {hash}");
 
         bool optimized = args[1] == "optimized";
-        var expectedId = new Guid(optimized ? "7066be3d-4e4d-4623-a145-24ed7ddd6f88" : "83c0addd-72c9-42ba-a23e-5e05fe098ba0");
+        var expectedId = new Guid(optimized ? "80622bdc-1a38-42c6-af12-7ab17ceadcb6" : "83c0addd-72c9-42ba-a23e-5e05fe098ba0");
         bool update = typeof(MeshDataPool).GetMethod("VintagePortUpdateFragmentation",
             BindingFlags.Instance | BindingFlags.NonPublic) != null;
         if (assembly.ManifestModule.ModuleVersionId != expectedId || update != optimized || Assembly.Load("VintagestoryAPI") != assembly)

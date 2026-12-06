@@ -20,6 +20,9 @@ public class GraphicsReportTest {
                 + "VintagePort frames fps=59.60 gpuTailMs=unavailable\nVintagePort draws cumulative batches direct=15\n"
                 + "VintagePort mesh accounting active cached\nVintagePort frames token=secret\n"
                 + "VintagePort threads top=42/game/58.8\nVintagePort frames renderTid=42 gpuFenceSamples=46\n"
+                + "VintagePort detail handbook=close paused=0 dispatchUs=1700\nVintagePort phases gameFrames=525\n"
+                + "VintagePort simulation ticks=300 totalUs=8123\nVintagePort device gcPauseMaxUs=291\n"
+                + "VintagePort detail token=secret\nVintagePort phases password=secret\nVintagePort simulation username=secret\n"
                 + "VintagePort gc pauseUs=3800\nVintagePort chunks maxUploadUs=3250\n"
                 + "VintagePort drops two-sided\nVintagePort render skipping inactive uniforms\n"
                 + "VintagePort startup failed stage=client error=TypeInitializationException site=LoggerBase..cctor\n"
@@ -35,6 +38,7 @@ public class GraphicsReportTest {
             String stats = new String(in.readAllBytes(), StandardCharsets.UTF_8);
             for (String value : new String[] {"mode=on", "cpuPct=201.5", "thermalStatus=2", "fps=59.60",
                     "gpuTailMs=unavailable", "direct=15", "active cached", "42/game/58.8", "renderTid=42", "gpuFenceSamples=46",
+                    "handbook=close paused=0 dispatchUs=1700", "gameFrames=525", "ticks=300 totalUs=8123", "gcPauseMaxUs=291",
                     "site=LoggerBase..cctor", "pauseUs=3800", "maxUploadUs=3250", "drops two-sided", "skipping inactive uniforms"}) assertTrue(value, stats.contains(value));
             assertFalse(stats.contains("secret"));
             assertFalse(stats.contains("unrelated"));
