@@ -39,6 +39,8 @@ The launcher also applies targeted compatibility changes to recognized, unmodifi
 
 ## Performance mode
 
+Install **0.4.1** directly over 0.3.3 or 0.4.0. **Optimize terrain draws (ANGLE)** is on by default. Contiguous triangle batches use the original index buffer, and separated ranges use native multi-draw when the active ANGLE context supports it. Other cases use the original LTW implementation. Disable just this option to compare against the 0.4.0 CPU and pacing changes. The option requires Performance mode and the ANGLE driver.
+
 On Stable 1.22.7, **Performance mode** defaults to on. It targets 60 FPS without editing the game's graphics options, resolution, tick rate or view distance. Leave **Fix missing block faces** on and **Use device OpenGL ES** off for the tested ANGLE configuration. A 60 FPS target allows 16.67 ms per frame. Actual speed depends on the device and world.
 
 - Chunk uploads share a soft 1.5 ms allowance per frame. A single upload can exceed that time. Nearby edits keep priority, and the ordinary queue reuses its sort order for up to three more batches. Watch for delayed terrain when moving quickly.
@@ -46,13 +48,13 @@ On Stable 1.22.7, **Performance mode** defaults to on. It targets 60 FPS without
 - Idle world generation wakes on queued work. Five periodic workers wait for their next eligible tick. Simulation, networking and mod workers keep their original scheduling.
 - The Android renderer waits only for time remaining after work and buffer swaps. It handles duplicate surface notifications without repeatedly rebinding EGL and limits offscreen rendering to 20 FPS.
 
-Fully exit the game to change modes. Turning the switch off restores the original mesh, chunk scheduling, worker timing and foreground pacing paths on the next launch. The surface lifecycle fixes, offscreen limit, diagnostics and independent block-face setting remain in place. Other client versions keep their own game code.
+Fully exit the game to change modes. Turning the switch off restores the original draw, mesh, chunk scheduling, worker timing and foreground pacing paths on the next launch. The surface lifecycle fixes, offscreen limit, diagnostics and independent block-face setting remain in place. Other client versions keep their own game code.
 
 ### Compare two sessions
 
 Use the same world, graphics options and route in each run. Allow the game to warm up, stand still, walk through previously loaded forest and then explore new ground. To compare world generation, start both runs with equivalent copies of the world. Watch for missing terrain, input delay and long frames after the device warms up. Save **Export diagnostics** after each run, before starting another game. Startup replaces the previous runtime log.
 
-The ZIP includes `performance.txt`. Each foreground interval covers about ten seconds of swaps. `fps`, `p95Ms` and `p99Ms` describe swap returns, which can differ from display presentation. `over25ms` counts longer stalls. `overBudget` includes small variations above 16.67 ms. `swapMs` and `pacingMs` are mean wait times. `gpuTailMs` is the sampled time from queueing until GPU completion where EGL exposes timestamps. It is unavailable on some devices and does not measure all GPU work. CPU usage covers the game process including the local server. 100% means one busy core. Thermal status comes from Android. Uptime in milliseconds aligns the samples. Menus and loading screens also produce samples.
+The ZIP includes `performance.txt`. The draws line counts direct, native multi-draw and stock batches cumulatively. Each foreground interval covers about ten seconds of swaps. `fps`, `p95Ms` and `p99Ms` describe swap returns, which can differ from display presentation. `over25ms` counts longer stalls. `overBudget` includes small variations above 16.67 ms. `swapMs` and `pacingMs` are mean wait times. `gpuTailMs` is the sampled time from queueing until GPU completion where EGL exposes timestamps. It is unavailable on some devices and does not measure all GPU work. CPU usage covers the game process including the local server. 100% means one busy core. Thermal status comes from Android. Uptime in milliseconds aligns the samples. Menus and loading screens also produce samples.
 
 ## Build
 
@@ -89,6 +91,7 @@ tools/BootstrapProbe/run.sh "$client"
 tools/ChunkUploadProbe/run.sh "$client"
 tools/IdleWorkerProbe/run.sh "$client"
 tools/MeshAccountingProbe/run.sh "$client"
+tools/terrain_draw/run.sh
 cc -std=c11 -Wall -Wextra -Werror tools/test-frame-timing.c -o /tmp/vp-frame-test && /tmp/vp-frame-test
 ```
 

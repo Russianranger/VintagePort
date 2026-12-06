@@ -2,6 +2,7 @@
     <string name="app_name">VintagePort</string>
     <string name="two_sided_blocks">Fix missing block faces (next launch)</string>
     <string name="performance_mode">Performance mode · target 60 FPS (next launch)</string>
+    <string name="terrain_draws">Optimize terrain draws (ANGLE)</string>
     <string name="device_gles">Use device OpenGL ES (experimental)</string>
     <string name="error">Error</string>
     <string name="extract_runtime">Unpacking files. Please do not turn off your device</string>

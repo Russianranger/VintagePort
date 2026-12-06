@@ -43,7 +43,7 @@ public class AssetsCheckActivity extends AppCompatActivity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::refresh;
     private AppDirs dirs;
-    private CheckBox twoSided, deviceGles, performance;
+    private CheckBox twoSided, deviceGles, performance, draws;
     private String pickerProfile;
     private ActivityResultLauncher<String[]> picker;
 
@@ -65,6 +65,10 @@ public class AssetsCheckActivity extends AppCompatActivity {
         performance = graphicsOption(R.id.performance_mode, AppDirs.EXTRA_PERFORMANCE, true);
         twoSided = graphicsOption(R.id.two_sided_blocks, AppDirs.EXTRA_TWO_SIDED, true);
         deviceGles = graphicsOption(R.id.device_gles, AppDirs.EXTRA_DEVICE_GLES, false);
+        draws = graphicsOption(R.id.terrain_draws, AppDirs.EXTRA_DRAWS, true);
+        performance.setOnClickListener(v -> updateDrawOption());
+        deviceGles.setOnClickListener(v -> updateDrawOption());
+        updateDrawOption();
         RadioGroup profiles = findViewById(R.id.profiles);
         profiles.check(dirs.isPreview() ? R.id.preview_profile : R.id.stable_profile);
         profiles.setOnCheckedChangeListener((group, id) -> {
@@ -98,10 +102,15 @@ public class AssetsCheckActivity extends AppCompatActivity {
         return option;
     }
 
+    private void updateDrawOption() {
+        draws.setEnabled(performance.isChecked() && !deviceGles.isChecked());
+    }
+
     private void open(Class<?> screen) {
         Intent intent = new Intent(this, screen).putExtra(AppDirs.EXTRA_PROFILE, dirs.profile);
         // The game runs in its own process. Pass the selection made for this launch explicitly.
         if (screen == MainActivity.class) {
+            intent.putExtra(AppDirs.EXTRA_DRAWS, draws.isEnabled() && draws.isChecked());
             intent.putExtra(AppDirs.EXTRA_PERFORMANCE, !dirs.isPreview() && performance.isChecked());
             intent.putExtra(AppDirs.EXTRA_TWO_SIDED, twoSided.isChecked());
             intent.putExtra(AppDirs.EXTRA_DEVICE_GLES, !dirs.isPreview() && deviceGles.isChecked());
@@ -160,6 +169,7 @@ public class AssetsCheckActivity extends AppCompatActivity {
         ProgressBar progress = findViewById(R.id.extraction_progress);
         progress.setVisibility(busy ? View.VISIBLE : View.GONE);
         TextView message = findViewById(R.id.assets_message);
+        draws.setVisibility(View.GONE);
         performance.setVisibility(View.GONE);
         twoSided.setVisibility(View.GONE);
         deviceGles.setVisibility(View.GONE);
@@ -176,6 +186,7 @@ public class AssetsCheckActivity extends AppCompatActivity {
                 String version = GameBuild.version(dirs.getGameDirectory());
                 status = "Vintage Story " + version;
                 if (GameBuild.TOUCH_BUILD.equals(version)) {
+                    draws.setVisibility(View.VISIBLE);
                     performance.setVisibility(View.VISIBLE);
                     twoSided.setVisibility(View.VISIBLE);
                     deviceGles.setVisibility(View.VISIBLE);

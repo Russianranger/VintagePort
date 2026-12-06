@@ -85,7 +85,8 @@ public class MainActivity extends Activity implements SoftInputCallback {
                 DotnetStarter.kickstart(profile, new File(getApplicationInfo().nativeLibraryDir),
                         getIntent().getBooleanExtra(AppDirs.EXTRA_TWO_SIDED, true),
                         getIntent().getBooleanExtra(AppDirs.EXTRA_DEVICE_GLES, false),
-                        getIntent().getBooleanExtra(AppDirs.EXTRA_PERFORMANCE, true));
+                        getIntent().getBooleanExtra(AppDirs.EXTRA_PERFORMANCE, true),
+                        getIntent().getBooleanExtra(AppDirs.EXTRA_DRAWS, true));
             }
         }catch (Throwable t) {
             Log.e("VintagePort", "Game startup failed", t);

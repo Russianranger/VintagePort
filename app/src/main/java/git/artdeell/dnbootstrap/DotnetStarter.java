@@ -23,7 +23,7 @@ public class DotnetStarter {
     }
 
     public static void kickstart(AppDirs appDirs, File appNativeDir, boolean twoSidedBlocks,
-                                 boolean deviceGles, boolean performance) throws IOException {
+                                 boolean deviceGles, boolean performance, boolean draws) throws IOException {
 
         File homeDir = appDirs.home;
         IOUtil.tryMkdirs(homeDir);
@@ -44,11 +44,12 @@ public class DotnetStarter {
                 Os.setenv("VINTAGEPORT_BLOCK_FACES", twoSidedBlocks ? "two-sided" : "original", true);
             }
             boolean optimize = performance && !appDirs.isPreview() && GameBuild.TOUCH_BUILD.equals(version);
-            for (String feature : new String[]{"MESH", "WORKERS", "UPLOADS", "PACING", "DRAWS"}) {
+            for (String feature : new String[]{"MESH", "WORKERS", "UPLOADS", "PACING"}) {
                 Os.setenv("VINTAGEPORT_STOCK_" + feature, optimize ? "0" : "1", true);
             }
             // LTW selects its EGL implementation when GLFW first loads it in the game process.
             boolean useDeviceDriver = deviceGles && !appDirs.isPreview() && GameBuild.TOUCH_BUILD.equals(version);
+            Os.setenv("VINTAGEPORT_STOCK_DRAWS", optimize && draws && !useDeviceDriver ? "0" : "1", true);
             Os.setenv("LIBGL_EGL", useDeviceDriver ? "libEGL.so" : "libEGL_angle.so", true);
         } catch (Exception e) {
             throw new RuntimeException(e);

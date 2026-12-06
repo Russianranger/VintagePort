@@ -25,6 +25,9 @@
         <CheckBox android:id="@+id/performance_mode" android:layout_width="wrap_content"
             android:layout_height="wrap_content" android:visibility="gone" android:saveEnabled="false"
             android:text="@string/performance_mode" />
+        <CheckBox android:id="@+id/terrain_draws" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:visibility="gone" android:saveEnabled="false"
+            android:text="@string/terrain_draws" />
         <CheckBox android:id="@+id/two_sided_blocks" android:layout_width="wrap_content"
             android:layout_height="wrap_content" android:visibility="gone" android:saveEnabled="false"
             android:text="@string/two_sided_blocks" />
