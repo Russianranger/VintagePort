@@ -35,3 +35,12 @@ for mode in original two-sided; do
         sha256sum --check --quiet before.sha256
     done
 done
+
+# The launcher should get a failure status and the chain of exception types, even
+# when the normal game logger cannot start. Never print arbitrary exception text.
+status=0
+VINTAGEPORT_STOCK_MESH=0 "${DOTNET_RUNTIME:-dotnet}" VintagePort.Mesh.dll --probe-startup-failure > failure.log 2>&1 || status=$?
+test "$status" = 1
+grep -Fq 'VintagePort startup failed stage=client error=InvalidOperationException' failure.log
+if grep -Fq 'must-not-appear-in-diagnostics' failure.log; then exit 1; fi
+echo 'PASS  Managed startup failure reached the launcher without exception text.'

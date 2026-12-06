@@ -39,11 +39,31 @@ internal static class Program
             throw new InvalidDataException($"Wrong API loaded from {path}: {hash}");
 
         bool optimized = args[1] == "optimized";
-        var expectedId = new Guid(optimized ? "daa4e8a9-528d-4ae0-b4f8-77306c8baf5b" : "83c0addd-72c9-42ba-a23e-5e05fe098ba0");
+        var expectedId = new Guid(optimized ? "7066be3d-4e4d-4623-a145-24ed7ddd6f88" : "83c0addd-72c9-42ba-a23e-5e05fe098ba0");
         bool update = typeof(MeshDataPool).GetMethod("VintagePortUpdateFragmentation",
             BindingFlags.Instance | BindingFlags.NonPublic) != null;
         if (assembly.ManifestModule.ModuleVersionId != expectedId || update != optimized || Assembly.Load("VintagestoryAPI") != assembly)
             throw new InvalidDataException("Game did not bind the expected API identity and implementation.");
+
+        if (optimized)
+        {
+            var logger = assembly.GetType("Vintagestory.API.Common.LoggerBase", true);
+            var source = logger.GetField("SourcePath");
+            var clean = logger.GetMethod("CleanStackTrace");
+            string line = "/sample/root/" + new string('x', 160);
+            object initial = source.GetValue(null);
+            try
+            {
+                foreach (string prefix in new[] { "", null, "/sample/root/" })
+                {
+                    source.SetValue(null, prefix);
+                    var expected = string.IsNullOrEmpty(prefix) ? line : line.Substring(prefix.Length);
+                    if (!Equals(clean.Invoke(null, new object[] { line }), expected))
+                        throw new InvalidDataException("Logger corrupted a long trace.");
+                }
+            }
+            finally { source.SetValue(null, initial); }
+        }
 
         if (args.Length > 2)
         {

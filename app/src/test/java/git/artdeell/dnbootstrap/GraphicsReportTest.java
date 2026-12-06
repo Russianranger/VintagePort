@@ -22,6 +22,7 @@ public class GraphicsReportTest {
                 + "VintagePort threads top=42/game/58.8\nVintagePort frames renderTid=42 gpuFenceSamples=46\n"
                 + "VintagePort gc pauseUs=3800\nVintagePort chunks maxUploadUs=3250\n"
                 + "VintagePort drops two-sided\nVintagePort render skipping inactive uniforms\n"
+                + "VintagePort startup failed stage=client error=TypeInitializationException site=LoggerBase..cctor\n"
                 + "VintagePort threads password=secret\nVintagePort gc useruid=secret\n"
                 + "VintagePort device username=secret\nVintagePort device https://secret\n"
                 + "VintagePort renderer unrelated message\nuser note\n";
@@ -34,7 +35,7 @@ public class GraphicsReportTest {
             String stats = new String(in.readAllBytes(), StandardCharsets.UTF_8);
             for (String value : new String[] {"mode=on", "cpuPct=201.5", "thermalStatus=2", "fps=59.60",
                     "gpuTailMs=unavailable", "direct=15", "active cached", "42/game/58.8", "renderTid=42", "gpuFenceSamples=46",
-                    "pauseUs=3800", "maxUploadUs=3250", "drops two-sided", "skipping inactive uniforms"}) assertTrue(value, stats.contains(value));
+                    "site=LoggerBase..cctor", "pauseUs=3800", "maxUploadUs=3250", "drops two-sided", "skipping inactive uniforms"}) assertTrue(value, stats.contains(value));
             assertFalse(stats.contains("secret"));
             assertFalse(stats.contains("unrelated"));
             assertFalse(stats.contains("user note"));
@@ -58,6 +59,39 @@ public class GraphicsReportTest {
                     assertTrue(data.contains(head + "[middle of log omitted]\n" + tail));
                     assertFalse(data.contains("secret"));
                 }
+            }
+        }
+    }
+
+    @Test public void includesActualClientAndServerCrashNamesAndStartupProgress() throws Exception {
+        File home = files.newFolder(), game = files.newFolder(), report = files.newFile();
+        File logs = new File(home, ".config/VintagestoryData/Logs");
+        assertTrue(logs.mkdirs());
+        for (String name : new String[]{"client-crash.log", "server-crash.log", "client-crash.txt"}) {
+            Files.write(new File(logs, name).toPath(),
+                    "Critical error occurred\nSystem.Exception: token=secret\n".getBytes(StandardCharsets.UTF_8));
+        }
+        Files.write(new File(home, "vintageport-runtime.log").toPath(),
+                ("[TouchController] Starting Vintage Story through the integrated bootstrap\n"
+                        + "[Client Notification] Client logger started.\n").getBytes(StandardCharsets.UTF_8));
+        try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(report))) {
+            GraphicsReport.write(zip, home, game, "test");
+        }
+        try (ZipFile zip = new ZipFile(report)) {
+            for (String name : new String[]{"client-crash.log", "server-crash.log", "client-crash.txt"}) {
+                try (InputStream in = zip.getInputStream(zip.getEntry(name))) {
+                    assertEquals("Critical error occurred\n", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                }
+            }
+            try (InputStream in = zip.getInputStream(zip.getEntry("vintageport-runtime.log"))) {
+                String data = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                assertTrue(data.contains("Starting Vintage Story"));
+                assertTrue(data.contains("Client logger started."));
+            }
+            try (InputStream in = zip.getInputStream(zip.getEntry("device.txt"))) {
+                String index = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                assertTrue(index.contains("bytes, modified "));
+                assertTrue(index.contains(" UTC"));
             }
         }
     }

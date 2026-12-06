@@ -9,22 +9,44 @@ namespace VintagePort;
 public static class MeshBootstrap
 {
     private const string Stock = "034283E7E9D98EAE45EE63005576FD89BADC3C995B531CC4C3FE46F3EB2D3296";
-    private const string Optimized = "BBE1F915E43368472FBEE0A65CD5FC91AFF74F0B0F0FFFB949172000E7A001D1";
-    private static readonly Guid OptimizedId = new("daa4e8a9-528d-4ae0-b4f8-77306c8baf5b");
+    private const string Optimized = "12813D6B52B0DA828242844DEFB190E742280DD85719103EE7FEA9953F79BB4E";
+    private static readonly Guid OptimizedId = new("7066be3d-4e4d-4623-a145-24ed7ddd6f88");
     private static bool prepared;
 
     // TouchController is also a game mod. Even its assembly attributes reference
     // VintagestoryAPI, so select the API before the runtime opens that assembly.
     public static int Main(string[] args)
     {
-        string directory = AppContext.BaseDirectory;
-        Prepare(directory);
-        var controller = Assembly.LoadFrom(Path.Combine(directory, "TouchController.dll"));
-        var main = controller.EntryPoint ?? throw new MissingMethodException("TouchController", "Main");
-        var run = main.CreateDelegate<Action<string[]>>();
-        using var sampler = GcSampling.Start();
-        run(args);
-        return Environment.ExitCode;
+        string stage = "api";
+        try
+        {
+            string directory = AppContext.BaseDirectory;
+            Prepare(directory);
+            stage = "controller";
+            var controller = Assembly.LoadFrom(Path.Combine(directory, "TouchController.dll"));
+            var main = controller.EntryPoint ?? throw new MissingMethodException("TouchController", "Main");
+            var run = main.CreateDelegate<Action<string[]>>();
+            using var sampler = GcSampling.Start();
+            stage = "client";
+            run(args);
+            return Environment.ExitCode;
+        }
+        catch (Exception failure)
+        {
+            // The client's own crash reporter depends on LoggerBase. Capture failures
+            // before it is available, without exporting arbitrary messages or arguments.
+            try
+            {
+                Exception? cause = failure;
+                for (int i = 0; i < 6 && cause != null; i++, cause = cause.InnerException)
+                {
+                    var site = cause.TargetSite;
+                    Console.Error.WriteLine($"VintagePort startup failed stage={stage} error={cause.GetType().Name} site={site?.DeclaringType?.Name}.{site?.Name}");
+                }
+            }
+            catch (Exception) { /* The Java launcher still gets a failure status. */ }
+            return 1;
+        }
     }
 
     // The controller's early hook also calls Prepare for legacy direct launches.

@@ -4,6 +4,9 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Mono.Cecil;
 
+if (args.Contains("--probe-startup-failure"))
+    throw new InvalidOperationException("must-not-appear-in-diagnostics");
+
 var renderer = AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == "VintagestoryLib");
 var expected = Path.Combine(AppContext.BaseDirectory, "TouchController.VintagestoryLib.dll");
 if (renderer.Location != expected || Assembly.Load("VintagestoryLib") != renderer)
@@ -14,7 +17,7 @@ if (entry.GetName().Name != "VintagePort.Mesh" || entry.EntryPoint?.DeclaringTyp
     throw new InvalidOperationException("The runtime bypassed the mesh startup shim.");
 var api = Assembly.Load("VintagestoryAPI");
 bool optimized = Environment.GetEnvironmentVariable("VINTAGEPORT_STOCK_MESH") != "1";
-var expectedId = new Guid(optimized ? "daa4e8a9-528d-4ae0-b4f8-77306c8baf5b" : "83c0addd-72c9-42ba-a23e-5e05fe098ba0");
+var expectedId = new Guid(optimized ? "7066be3d-4e4d-4623-a145-24ed7ddd6f88" : "83c0addd-72c9-42ba-a23e-5e05fe098ba0");
 var poolType = api.GetType("Vintagestory.API.Client.MeshDataPool", true)!;
 if (api.ManifestModule.ModuleVersionId != expectedId ||
     (poolType.GetMethod("VintagePortUpdateFragmentation", BindingFlags.Instance | BindingFlags.NonPublic) != null) != optimized)

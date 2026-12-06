@@ -7,10 +7,13 @@ import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.TimeZone;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -47,11 +50,16 @@ final class GraphicsReport {
                 new File(game, ShaderCompatibility.REPORT_NAME), new File(home, "vintageport-runtime.log"),
                 new File(logs, "client-main.log"),
                 new File(logs, "client-debug.log"), new File(logs, "client-crash.txt"),
-                new File(logs, "server-main.log")
+                new File(logs, "client-crash.log"), new File(logs, "server-main.log"),
+                new File(logs, "server-crash.log")
         };
+        // A failure before ClientLogger opens leaves game logs from the previous run.
+        SimpleDateFormat modified = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT);
+        modified.setTimeZone(TimeZone.getTimeZone("UTC"));
         for (File file : files) {
             if (!file.isFile()) continue;
-            index.append(file.getName()).append(" — ").append(file.length()).append(" bytes\n");
+            index.append(file.getName()).append(" — ").append(file.length()).append(" bytes, modified ")
+                    .append(modified.format(new Date(file.lastModified()))).append('\n');
             String contents = extract(file);
             put(zip, file.getName(), contents);
             if (file.getName().equals("vintageport-runtime.log")) {
@@ -61,7 +69,7 @@ final class GraphicsReport {
                             || line.startsWith("VintagePort threads ") || line.startsWith("VintagePort gc ")
                             || line.startsWith("VintagePort chunks ") || line.startsWith("VintagePort drops ")
                             || line.startsWith("VintagePort render ") || line.startsWith("VintagePort performance ")
-                            || line.startsWith("[middle of log omitted]"))
+                            || line.startsWith("VintagePort startup ") || line.startsWith("[middle of log omitted]"))
                         performance.append(line).append('\n');
                 }
             }
@@ -106,6 +114,8 @@ final class GraphicsReport {
                     || s.contains("texture atlas") || s.contains("framebuffer") || s.contains("adreno")
                     || s.contains("graphics") || s.contains("[error]") || s.contains("[fatal]")
                     || s.contains("exception") || s.contains("hostfxr") || s.contains("vintageport")
+                    || s.startsWith("[touchcontroller] starting vintage story") || s.contains("client logger started")
+                    || s.contains("critical error occurred") || s.contains("crashreport failed")
                     || s.contains("version:") || s.contains("[warning]") || s.contains("failed to"))
                 result.append(line, 0, Math.min(2048, line.length())).append('\n');
         }

@@ -31,7 +31,7 @@ Open **Mods** in the selected profile to import a mod ZIP or toggle an installed
 
 On 1.22.7, **Fix missing block faces** is on by default. It draws both sides of solid blocks and topsoil in sequence with depth testing and depth writes enabled. This targets hollow-looking trunks and stones as well as gaps in the forest floor. Foliage, surface decorations, water, shadows and menus keep their usual settings. Drawing both sides may increase GPU work.
 
-In **0.4.2**, this setting also covers dropped opaque and topsoil blocks in the main world pass. It respects the culling state that was active before each draw. Held items, inventory icons, shadows, and later mod callbacks keep their original paths. Drop a few dirt blocks and stones, circle them as they rotate and watch for missing faces. A first qualifying drop logs the selected mode in the diagnostic ZIP.
+Since **0.4.2**, this setting also covers dropped opaque and topsoil blocks in the main world pass. It respects the culling state that was active before each draw. Held items, inventory icons, shadows, and later mod callbacks keep their original paths. Drop a few dirt blocks and stones, circle them as they rotate and watch for missing faces. A first qualifying drop logs the selected mode in the diagnostic ZIP.
 
 Install the update over your existing signed build and press **Play**. The launcher checks the controller and renderer files against the APK and repairs stale copies. The controller loads the supplied renderer directly, preserving the block-face fix through startup. You can keep your imported client and worlds. To compare, fully exit the game, clear **Fix missing block faces**, and reopen the same world. Walk around a trunk, look down at loose stones from opposite sides, and check the ground underneath them and the exposed walls of slopes. The preview client uses its own renderer.
 
@@ -41,7 +41,11 @@ The launcher also applies targeted compatibility changes to recognized, unmodifi
 
 ## Performance mode
 
-Install **0.4.2** directly over 0.4.1. Press **Play** to refresh the packaged components. No reimport is needed. **Optimize terrain draws (ANGLE)** is on by default. Contiguous triangle batches use the original index buffer, and separated ranges use native multi-draw when the active ANGLE context supports it. Other cases use the original LTW implementation. Disable just this option to isolate the effect of terrain batching. The option requires Performance mode and the ANGLE driver.
+Install **0.4.3** over 0.4.2 or an earlier signed build. Press **Play** to refresh the packaged components. With Performance mode enabled, the first launch automatically replaces the 0.4.2 mesh cache. The corrected cache lets the 1.22.7 logger start without debug symbols. Keep your imported client, worlds and settings in place.
+
+If 0.4.2 returns to the launcher before opening a game log, turning off **Performance mode** temporarily bypasses that cache. Turn it back on after updating. The diagnostic ZIP lists each log's modification time in UTC so you can distinguish earlier sessions from a failed startup.
+
+**Optimize terrain draws (ANGLE)** is on by default. Contiguous triangle batches use the original index buffer, and separated ranges use native multi-draw when the active ANGLE context supports it. Other cases use the original LTW implementation. Disable just this option to isolate the effect of terrain batching. The option requires Performance mode and the ANGLE driver.
 
 On Stable 1.22.7, **Performance mode** defaults to on. It targets 60 FPS without editing the game's graphics options, resolution, tick rate or view distance. Leave **Fix missing block faces** on and **Use device OpenGL ES** off for the tested ANGLE configuration. A 60 FPS target allows 16.67 ms per frame. Actual speed depends on the device and world.
 
@@ -103,6 +107,7 @@ client=/path/to/vintagestory
 git show 61991400fcaab0b2e424341a362baf4f802895cd:app/src/main/assets/touchcontroller.tgz > /tmp/vp-upstream.tgz
 dotnet run -c Release --project tools/TouchOverlayPatch -- /tmp/vp-upstream.tgz app/src/main/assets/touchcontroller.tgz "$client"
 tools/BootstrapProbe/run.sh "$client"
+tools/ClientLaunchProbe/run.sh "$client"
 tools/ChunkUploadProbe/run.sh "$client"
 tools/IdleWorkerProbe/run.sh "$client"
 tools/MeshAccountingProbe/run.sh "$client"
@@ -114,4 +119,4 @@ cc -std=c11 -Wall -Wextra -Werror tools/test-thread-usage.c -o /tmp/vp-thread-te
 cc -std=c11 -Wall -Wextra -Werror tools/test-frame-timing.c -ldl -o /tmp/vp-frame-test && /tmp/vp-frame-test
 ```
 
-Update the corresponding SHA-256 pins in `TouchBundle.java` after verifying a regenerated bundle. Run `:app:testReleaseUnitTest` and verify the upgrade from the previous signed APK. The mesh probe checks the actual assembly selected at startup, including a warm cache, opt-out and recovery from a truncated cache. The other probes exercise the original and modified client paths in temporary directories.
+Update the corresponding SHA-256 pins in `TouchBundle.java` after verifying a regenerated bundle. Run `:app:testReleaseUnitTest` and verify the upgrade from the previous signed APK. The client launch probe runs the real 1.22.7 entry point and logger in a temporary directory without debug symbols. It verifies a fresh log and stack trace before stopping at the platform constructor. The mesh probe checks the actual assembly selected at startup, including a warm cache, opt-out and recovery from a truncated cache. The other probes exercise the original and modified client paths in temporary directories.

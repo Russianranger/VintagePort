@@ -10,6 +10,7 @@ internal static class MeshAccounting
     // This removes the extra walk of the pool on each successful insert/remove.
     public static void Apply(ModuleDefinition module)
     {
+        MakeLoggerSymbolIndependent(module);
         var pool = module.GetType("Vintagestory.API.Client.MeshDataPool");
         var location = module.GetType("Vintagestory.API.Client.ModelDataPoolLocation");
         var insert = pool.Methods.Single(m => m.Name == "InsertAt");
@@ -108,5 +109,47 @@ internal static class MeshAccounting
         full.InsertBefore(scanEnd, full.Create(OpCodes.Ldarg_0));
         full.InsertBefore(scanEnd, full.Create(OpCodes.Ldfld, used));
         full.InsertBefore(scanEnd, full.Create(OpCodes.Stfld, live));
+    }
+
+    // The private cache has no matching PDB. The 1.22.7 logger deliberately
+    // throws, then splits the source filename from that exception to infer a
+    // build-machine prefix. A null filename poisons the entire logger type,
+    // including the client's own crash reporter. There is no prefix to strip
+    // from this assembly. Leave the imported API and its symbols untouched.
+    private static void MakeLoggerSymbolIndependent(ModuleDefinition module)
+    {
+        var logger = module.GetType("Vintagestory.API.Common.LoggerBase");
+        var init = logger.Methods.Single(m => m.Name == ".cctor");
+        var clean = logger.Methods.Single(m => m.Name == "CleanStackTrace");
+        var ops = init.Body.Instructions;
+        var prefix = logger.Fields.Single(f => f.Name == "SourcePath");
+        var replace = clean.Body.Instructions.Single(i => i.Operand is MethodReference
+            { Name: "Replace", DeclaringType.FullName: "System.String" });
+        if (ops.Count != 18 || ops[1].Operand is not FieldReference { Name: "_emptyArgs" } ||
+            init.Body.ExceptionHandlers.Single().TryStart != ops[2] ||
+            ops[9].Operand is not MethodReference { Name: "GetFileName", DeclaringType.FullName: "System.Diagnostics.StackFrame" } ||
+            ops[^3].Operand != prefix || replace.Previous.Previous.Operand != prefix ||
+            replace.Next.OpCode != OpCodes.Ret)
+            throw new InvalidDataException("Unexpected 1.22.7 logger initialization.");
+
+        // Keep the existing Array.Empty<object>() initialization.
+        init.Body.ExceptionHandlers.Clear();
+        while (ops.Count > 2) ops.RemoveAt(ops.Count - 1);
+        var il = init.Body.GetILProcessor();
+        il.Emit(OpCodes.Ldstr, "");
+        il.Emit(OpCodes.Stsfld, prefix);
+        il.Emit(OpCodes.Ret);
+
+        // Replace rejects an empty search string. Retain normal prefix removal
+        // if another component later sets SourcePath, and keep short-trace expansion.
+        var empty = module.GetMemberReferences().OfType<MethodReference>().First(m =>
+            m.FullName == "System.Boolean System.String::IsNullOrEmpty(System.String)");
+        il = clean.Body.GetILProcessor();
+        var replacement = replace.Previous;
+        il.InsertBefore(replacement, il.Create(OpCodes.Dup));
+        il.InsertBefore(replacement, il.Create(OpCodes.Call, empty));
+        il.InsertBefore(replacement, il.Create(OpCodes.Brfalse_S, replacement));
+        il.InsertBefore(replacement, il.Create(OpCodes.Pop));
+        il.InsertBefore(replacement, il.Create(OpCodes.Ret));
     }
 }
