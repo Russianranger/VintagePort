@@ -15,9 +15,9 @@ public final class TouchBundle {
     private static final String[][] FILES = {
             {"TouchController.dll", "ba73340b2e379e9242931dcd04dec27b65d8851737cdee2e7268a2a37071b640"},
             {"Mods/TouchController.dll", "ba73340b2e379e9242931dcd04dec27b65d8851737cdee2e7268a2a37071b640"},
-            {"TouchController.VintagestoryLib.dll", "c024297787703d40dfb0816d3cf3611ac19157ca30e96ddaecfb81d1bbbffbb0"},
+            {"TouchController.VintagestoryLib.dll", "aff4ad6593228f8ec1ecbe3c6aee6550f0cf069b35724711c89a2728818f3160"},
             {"TouchController.deps.json", "19a53c69d7bd6f86e6b6e1c62f8a5d9b7314ec6f0383964b6366505c0cdc3e6f"},
-            {"VintagePort.Mesh.dll", "8a97d2cfa52ca471b257bd1745ebfc7995332683539a6b4901ce14314ea98d4b"},
+            {"VintagePort.Mesh.dll", "db655fafc70447f078f8e80ded3c79469f9879083ecbcb41895233ea2fe2eba8"},
             {"TouchController.runtimeconfig.json", "35eda1175c0b9b5bfc69653adce8b201e776f66c6c24bb1e00630e484806187e"},
             {"VintagePort.Mesh.deps.json", "19a53c69d7bd6f86e6b6e1c62f8a5d9b7314ec6f0383964b6366505c0cdc3e6f"},
             {"VintagePort.Mesh.runtimeconfig.json", "35eda1175c0b9b5bfc69653adce8b201e776f66c6c24bb1e00630e484806187e"}

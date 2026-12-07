@@ -18,7 +18,11 @@ tar -xOzf "$here/../../app/src/main/assets/dotnet-runtime.tgz" \
     ./shared/Microsoft.NETCore.App/10.0.0/System.Private.CoreLib.dll > "$work/android-corelib.dll"
 dotnet "$sdk/Roslyn/bincore/csc.dll" -nologo -nostdlib -optimize+ -out:"$work/Probe.dll" "${refs[@]}" "$here/Program.cs"
 printf '%s\n' '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}' > "$work/Probe.runtimeconfig.json"
-"$runtime" "$work/Probe.dll" "$work/android-corelib.dll"
+# Run identical workloads with the optional comparison switched off and on.
+VINTAGEPORT_SAMPLE_HEAP=1 "$runtime" "$work/Probe.dll" "$work/android-corelib.dll" &
+comparison=$!
+env -u VINTAGEPORT_SAMPLE_HEAP "$runtime" "$work/Probe.dll" "$work/android-corelib.dll"
+wait "$comparison"
 
 # Exercise the native callback through a fake runtime in a private directory.
 lib="$work/shared/Microsoft.NETCore.App/10.0.0"

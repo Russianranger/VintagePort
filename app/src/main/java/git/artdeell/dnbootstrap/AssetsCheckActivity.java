@@ -110,6 +110,16 @@ public class AssetsCheckActivity extends AppCompatActivity {
         Intent intent = new Intent(this, screen).putExtra(AppDirs.EXTRA_PROFILE, dirs.profile);
         // The game runs in its own process. Pass the selection made for this launch explicitly.
         if (screen == MainActivity.class) {
+            // Rejoining a running game bypasses this path and keeps the one-shot test armed.
+            var settings = getSharedPreferences("launcher", MODE_PRIVATE);
+            if (!dirs.isPreview() && settings.getBoolean(AppDirs.EXTRA_HEAP_SAMPLE, false)) {
+                try {
+                    if (dirs.needsTouch()) {
+                        intent.putExtra(AppDirs.EXTRA_HEAP_SAMPLE, true);
+                        settings.edit().remove(AppDirs.EXTRA_HEAP_SAMPLE).apply();
+                    }
+                } catch (IOException ignored) { /* Leave the test armed for a supported launch. */ }
+            }
             intent.putExtra(AppDirs.EXTRA_DRAWS, draws.isEnabled() && draws.isChecked());
             intent.putExtra(AppDirs.EXTRA_PERFORMANCE, !dirs.isPreview() && performance.isChecked());
             intent.putExtra(AppDirs.EXTRA_TWO_SIDED, twoSided.isChecked());

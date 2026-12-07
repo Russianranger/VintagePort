@@ -86,7 +86,8 @@ public class MainActivity extends Activity implements SoftInputCallback {
                         getIntent().getBooleanExtra(AppDirs.EXTRA_TWO_SIDED, true),
                         getIntent().getBooleanExtra(AppDirs.EXTRA_DEVICE_GLES, false),
                         getIntent().getBooleanExtra(AppDirs.EXTRA_PERFORMANCE, true),
-                        getIntent().getBooleanExtra(AppDirs.EXTRA_DRAWS, true));
+                        getIntent().getBooleanExtra(AppDirs.EXTRA_DRAWS, true),
+                        getIntent().getBooleanExtra(AppDirs.EXTRA_HEAP_SAMPLE, false));
             }
         }catch (Throwable t) {
             Log.e("VintagePort", "Game startup failed", t);

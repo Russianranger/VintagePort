@@ -24,6 +24,13 @@ public static class FramePhases
         render.Mark(1);
     }
     public static void AfterUpdate() => render?.Mark(2);
+    // Use wall time around complete shader passes, never a GL query or a
+    // synchronization point. A pass can include driver or scheduler waits.
+    public static void BeginTerrain()
+    {
+        if (render != null) render.PassStart = Stopwatch.GetTimestamp();
+    }
+    public static void EndTerrain(int pass) => render?.EndPass(pass);
     public static void AfterWorld() => render?.Mark(3);
     public static void AfterTasks() => render?.Mark(4);
     public static void AfterBlit() => render?.Mark(5);
@@ -34,7 +41,10 @@ public static class FramePhases
     public static void Dialog(object? dialog, bool open)
     {
         if (render != null && dialog?.GetType().FullName == "Vintagestory.GameContent.GuiDialogSurvivalHandbook")
+        {
             render.Handbook = open ? "open" : "close";
+            render.Book.Transition(open);
+        }
     }
 
     private sealed class Recorder
@@ -44,11 +54,34 @@ public static class FramePhases
         private int count, game, paused, stalls, details;
         public bool Playing, Paused;
         public string? Handbook;
+        public HandbookWindow Book;
+        private readonly long[] passes = new long[6];
+        private long passPeak, passEnd;
+        private int passCount, peakId = -1;
+        public long PassStart;
+
+        public void EndPass(int pass)
+        {
+            if (PassStart == 0 || (uint)pass >= passes.Length) return;
+            long end = Stopwatch.GetTimestamp();
+            long elapsed = end - PassStart;
+            PassStart = 0;
+            passes[pass] += elapsed;
+            passCount++;
+            if (elapsed > passPeak)
+            {
+                passPeak = elapsed;
+                peakId = pass;
+                passEnd = end;
+            }
+        }
 
         public void Start(long now)
         {
+            if (Book.Active) Book.AfterSwap(start, now);
             if (window == 0) window = now;
             start = last = now;
+            PassStart = 0;
             Playing = Paused = false;
             Handbook = null;
             Array.Clear(frame);
@@ -90,6 +123,17 @@ public static class FramePhases
                 Console.WriteLine($"VintagePort phases uptimeMs={Ms(now)} intervalMs={Ms(now - window)} frames={count} gameFrames={game} pausedFrames={paused} over100={stalls} maxWorkUs={Us(peak)} {Times(totals)}");
             }
             catch (Exception) { }
+            if (passCount > 0)
+            {
+                try
+                {
+                    Console.WriteLine($"VintagePort terrain uptimeMs={Ms(now)} passes={passCount} opaqueUs={Us(passes[0])} topsoilUs={Us(passes[1])} cutoutDecorUs={Us(passes[2])} liquidUs={Us(passes[3])} transparentUs={Us(passes[4])} afterOitUs={Us(passes[5])} maxPass={peakId} maxPassUs={Us(passPeak)} maxPassEndMs={Ms(passEnd)}");
+                }
+                catch (Exception) { }
+                Array.Clear(passes);
+                passPeak = passEnd = passCount = 0;
+                peakId = -1;
+            }
             window = now;
             peak = count = game = paused = stalls = details = 0;
             Array.Clear(totals);

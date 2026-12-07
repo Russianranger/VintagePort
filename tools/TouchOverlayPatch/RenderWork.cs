@@ -15,6 +15,7 @@ internal static class RenderWork
         GuardUploads(shader, stock);
         GuardShaderSetup(shader, stock);
         GuardVisibilityWork(module, stock);
+        ScopeTerrainClones(module, stock);
         var platform = module.GetType(Client + "ClientPlatformWindows");
 
         // The sealed Windows backend (also used on Android) restores Primary and
@@ -62,6 +63,71 @@ internal static class RenderWork
             throw new InvalidDataException("Unexpected bilateral blur uniforms.");
         var setter = post.Body.Instructions.First(i => i.Offset > sizes[1].Offset && Calls(i, "Uniform"));
         SkipDuplicate(post, sizes[1].Previous, setter, stock);
+    }
+
+    // The four LOD copies are the only consumers of CloneUsingRecycler in
+    // this companion. Keep the original API call in both modes, including
+    // when startup falls back to a stock API without the compact copy hook.
+    private static void ScopeTerrainClones(ModuleDefinition module, FieldDefinition stock)
+    {
+        var tesselator = module.GetType(Client + "ChunkTesselator");
+        var populate = tesselator.Methods.Single(m => m.Name == "populateTesselatedChunkPart");
+        var calls = populate.Body.Instructions.Where(i => Calls(i, "CloneUsingRecycler")).ToArray();
+        if (!calls.Select(i => i.Offset).SequenceEqual(new[] { 0xa6, 0xba, 0xce, 0xe2 }) ||
+            calls.Any(i => i.OpCode != OpCodes.Callvirt || i.Operand is not MethodReference
+                { DeclaringType.FullName: "Vintagestory.API.Client.MeshData", Parameters.Count: 0 }))
+            throw new InvalidDataException("Unexpected terrain mesh clone sites.");
+        var clone = (MethodReference)calls[0].Operand;
+        var mesh = clone.DeclaringType;
+        var fields = module.GetMemberReferences().OfType<FieldReference>()
+            .Where(f => f.DeclaringType.FullName == mesh.FullName).ToDictionary(f => f.Name);
+        var assembly = AssemblyNameReference.Parse(typeof(VintagePort.TerrainBuffers).Assembly.FullName!);
+        module.AssemblyReferences.Add(assembly);
+        var helper = new TypeReference("VintagePort", nameof(VintagePort.TerrainBuffers), module, assembly);
+        var begin = new MethodReference(nameof(VintagePort.TerrainBuffers.Begin), module.TypeSystem.Boolean, helper);
+        var end = new MethodReference(nameof(VintagePort.TerrainBuffers.End), module.TypeSystem.Void, helper);
+        var wrapper = new MethodDefinition("VintagePortCloneTerrain",
+            MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig, mesh);
+        wrapper.Parameters.Add(new ParameterDefinition(mesh));
+        wrapper.Body.Variables.Add(new VariableDefinition(mesh));
+        wrapper.Body.InitLocals = true;
+        tesselator.Methods.Add(wrapper);
+        var il = wrapper.Body.GetILProcessor();
+        var original = il.Create(OpCodes.Ldarg_0);
+        var enter = il.Create(OpCodes.Ldarg_0);
+        var cleanup = il.Create(OpCodes.Call, end);
+        var result = il.Create(OpCodes.Ldloc_0);
+        il.Emit(OpCodes.Ldsfld, stock);
+        il.Emit(OpCodes.Brtrue_S, original);
+        foreach (var name in new[] { "CustomInts", "CustomFloats", "CustomShorts", "VerticesCount" })
+        {
+            begin.Parameters.Add(new ParameterDefinition(name == "VerticesCount" ?
+                module.TypeSystem.Int32 : module.TypeSystem.Object));
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Ldfld, fields[name]);
+        }
+        il.Emit(OpCodes.Call, begin);
+        il.Emit(OpCodes.Brfalse_S, original);
+        il.Append(enter);
+        il.Emit(OpCodes.Callvirt, clone);
+        il.Emit(OpCodes.Stloc_0);
+        il.Emit(OpCodes.Leave_S, result);
+        il.Append(cleanup);
+        il.Emit(OpCodes.Endfinally);
+        il.Append(result);
+        il.Emit(OpCodes.Ret);
+        il.Append(original);
+        il.Emit(OpCodes.Callvirt, clone);
+        il.Emit(OpCodes.Ret);
+        wrapper.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Finally)
+        {
+            TryStart = enter, TryEnd = cleanup, HandlerStart = cleanup, HandlerEnd = result
+        });
+        foreach (var call in calls)
+        {
+            call.OpCode = OpCodes.Call;
+            call.Operand = wrapper;
+        }
     }
 
     // OrderedDictionary.GetEnumerator boxes a List enumerator, even when a shader

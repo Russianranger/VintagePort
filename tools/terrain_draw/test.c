@@ -85,6 +85,11 @@ int main(void)
     offsets[0] = (void*)8;
     batch(TRIANGLES, counts, UINT, offsets, 1);
     assert(direct == 2 && drawn == 6 && start == (void*)8);
+    _GLFWwindow other = {0};
+    assert(vpTakeDrawLoad(&other).batches == 0);
+    VpDrawLoad first = vpTakeDrawLoad(&window);
+    assert(first.batches == 2 && first.indices == 15 && first.fallback == 0);
+    assert(vpTakeDrawLoad(&window).indices == 0);
     offsets[2] = (void*)64;
     batch(TRIANGLES, counts, UINT, offsets, 3); // Gap and no native extension.
     assert(stock == 1);
@@ -131,10 +136,14 @@ int main(void)
     offsets[0] = (void*)(INTPTR_MAX - 3);
     batch(TRIANGLES, counts, UINT, offsets, 1); // Address overflow.
     offsets[0] = NULL;
+    VpDrawLoad mixed = vpTakeDrawLoad(&window);
+    assert(mixed.batches == 10 && mixed.fallback == 9 && mixed.indices == 9);
     missingDraw = 1;
     install();
     batch(TRIANGLES, counts, UINT, offsets, 1); // Previously cached OpenTK pointer.
     assert(stock == 14 && direct == 2 && native == 2);
+    VpDrawLoad reloaded = vpTakeDrawLoad(&window);
+    assert(reloaded.batches == 1 && reloaded.fallback == 1 && !reloaded.indices);
     missingDraw = 0;
     setenv("VINTAGEPORT_STOCK_DRAWS", "1", 1);
     assert(install() == stockBatch);

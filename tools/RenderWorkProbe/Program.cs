@@ -22,6 +22,7 @@ static void Check(bool valid, string message)
     if (!valid) throw new Exception(message);
 }
 
+Assembly.LoadFrom(Path.Combine(Path.GetDirectoryName(args[1])!, "VintagePort.Mesh.dll"));
 var raw = File.ReadAllBytes(args[1]);
 var intact = Assembly.Load(raw);
 using var resolver = new DefaultAssemblyResolver();
@@ -31,7 +32,7 @@ using var image = ModuleDefinition.ReadModule(new MemoryStream(raw), new ReaderP
 var policy = image.GetType("VintagePort.RenderPolicy").Fields.Single(f => f.Name == "Stock");
 var patched = image.Types.SelectMany(t => t.Methods).Where(m => m.HasBody &&
     m.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldsfld && i.Operand == policy)).ToList();
-Check(patched.Count == 26, $"Unexpected number of patched methods: {patched.Count}");
+Check(patched.Count == 27, $"Unexpected number of patched methods: {patched.Count}");
 foreach (var method in patched)
 {
     // Verify the actual shipped method, before substituting any GL calls.

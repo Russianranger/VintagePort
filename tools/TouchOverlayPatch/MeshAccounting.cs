@@ -12,6 +12,7 @@ internal static class MeshAccounting
     {
         MakeLoggerSymbolIndependent(module);
         Handbook.Apply(module);
+        GuardTerrainCopies(module);
         var pool = module.GetType("Vintagestory.API.Client.MeshDataPool");
         var location = module.GetType("Vintagestory.API.Client.ModelDataPoolLocation");
         var insert = pool.Methods.Single(m => m.Name == "InsertAt");
@@ -110,6 +111,44 @@ internal static class MeshAccounting
         full.InsertBefore(scanEnd, full.Create(OpCodes.Ldarg_0));
         full.InsertBefore(scanEnd, full.Create(OpCodes.Ldfld, used));
         full.InsertBefore(scanEnd, full.Create(OpCodes.Stfld, live));
+    }
+
+    // CustomMeshDataPart<T>.SetFrom clones the whole backing array, including
+    // the largest unused tail ever reached by a terrain worker. The other
+    // metadata and interleave copies stay intact. Only the original terrain
+    // layouts with automatic sizing are eligible for the smaller copy.
+    private static void GuardTerrainCopies(ModuleDefinition module)
+    {
+        var part = module.GetType("Vintagestory.API.Client.CustomMeshDataPart`1");
+        var method = part.Methods.Single(m => m.Name == "SetFrom");
+        var ops = method.Body.Instructions;
+        var clone = ops.Single(i => i.Offset == 0x33);
+        if (clone.Operand is not MethodReference { Name: "Clone", DeclaringType.FullName: "System.Array" } ||
+            clone.Previous.Operand is not FieldReference { Name: "Values" } ||
+            clone.Next.OpCode != OpCodes.Castclass || clone.Next.Next.Operand is not FieldReference { Name: "Values" })
+            throw new InvalidDataException("Unexpected custom mesh copy.");
+        var assembly = AssemblyNameReference.Parse(typeof(VintagePort.TerrainBuffers).Assembly.FullName!);
+        module.AssemblyReferences.Add(assembly);
+        var helper = new TypeReference("VintagePort", nameof(VintagePort.TerrainBuffers), module, assembly);
+        var copy = new MethodReference(nameof(VintagePort.TerrainBuffers.Copy), module.TypeSystem.Object, helper);
+        foreach (var arg in new[] { module.TypeSystem.Object, module.TypeSystem.Object, module.TypeSystem.Int32 })
+            copy.Parameters.Add(new ParameterDefinition(arg));
+        var fields = ops.Where(i => i.OpCode == OpCodes.Ldfld).Select(i => (FieldReference)i.Operand)
+            .DistinctBy(f => f.Name).ToDictionary(f => f.Name);
+        var il = method.Body.GetILProcessor();
+        void Before(Instruction op) => il.InsertBefore(clone, op);
+        foreach (var name in new[] { "customAllocationSize", "Instanced", "BaseOffset",
+                     "InterleaveSizes", "InterleaveOffsets", "InterleaveStride" })
+        {
+            Before(il.Create(OpCodes.Ldarg_1));
+            Before(il.Create(OpCodes.Ldfld, fields[name]));
+            Before(il.Create(OpCodes.Brtrue_S, clone));
+        }
+        Before(il.Create(OpCodes.Ldarg_1));
+        Before(il.Create(OpCodes.Ldarg_1));
+        Before(il.Create(OpCodes.Ldfld, fields["Count"]));
+        Before(il.Create(OpCodes.Call, copy));
+        Before(il.Create(OpCodes.Br_S, clone.Next));
     }
 
     // The private cache has no matching PDB. The 1.22.7 logger deliberately

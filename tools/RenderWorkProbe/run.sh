@@ -18,6 +18,7 @@ cat > "$work/Directory.Build.props" <<'EOF_PROPS'
 EOF_PROPS
 dotnet build "$work" -p:GameLib="$game/Lib" -p:NuGetAudit=false --output "$work/out" --verbosity quiet
 tar -xOzf "$bundle" TouchController.VintagestoryLib.dll > "$work/renderer.dll"
+tar -xzf "$bundle" -C "$work" VintagePort.Mesh.dll
 for stock in 0 1; do
     DOTNET_ROLL_FORWARD=Major VINTAGEPORT_STOCK_RENDER="$stock" "${DOTNET_RUNTIME:-dotnet}" \
         "$work/out/RenderWorkProbe.dll" "$game" "$work/renderer.dll"

@@ -75,5 +75,6 @@ internal static class Program
         if (optimized && bytes > 1024 * 1024)
             throw new InvalidDataException("Empty search still allocates per match.");
         Console.WriteLine($"PASS  {args[0]}: {checks} checks, {pages} synthetic pages, {total} matches, {bytes} bytes, {elapsed.TotalMilliseconds:F3} ms");
+        Transitions.Check(optimized);
     }
 }

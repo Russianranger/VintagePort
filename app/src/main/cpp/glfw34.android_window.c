@@ -508,6 +508,13 @@ static void reportFrames(VpFrameStats *s)
            s->fenceSamples, s->fencePendingReturn, s->fencePendingNext,
            s->fenceSlowSamples, s->fenceSlowPending, lo, hi,
            s->fenceExpired, s->fenceErrors, tid, cpuMs, s->last / 1000000);
+    printf("VintagePort present uptimeMs=%" PRId64 " peakSwapEndMs=%" PRId64 " longestSlowRun=%u "
+           "normalFrames=%u normalWorkUs=%" PRId64 " normalBatches=%" PRIu64 " normalIndices=%" PRIu64 " normalFallback=%" PRIu64 " "
+           "slowFrames=%u slowWorkUs=%" PRId64 " slowBatches=%" PRIu64 " slowIndices=%" PRIu64 " slowFallback=%" PRIu64 "\n",
+           s->last / 1000000, s->peakSwapEndNs / 1000000, s->longestSlowRun,
+           s->count - s->swapOver8ms, (s->workNs - s->slowWorkNs) / 1000,
+           s->normalLoad.batches, s->normalLoad.indices, s->normalLoad.fallback,
+           s->swapOver8ms, s->slowWorkNs / 1000, s->slowLoad.batches, s->slowLoad.indices, s->slowLoad.fallback);
     vpResetFrameStats(s, s->last);
     s->renderTid = tid;
     s->cpuStart = cpu;
@@ -542,6 +549,9 @@ static void swapPresentation(_GLFWwindow *window)
         }
     }
 
+#ifdef VP_TERRAIN_DRAW
+    VpDrawLoad load = vpTakeDrawLoad(window);
+#endif
     int64_t before = monotonicNs();
     swapEGL(window);
     int64_t end = monotonicNs();
@@ -555,6 +565,9 @@ static void swapPresentation(_GLFWwindow *window)
             frameStats.submitWaits++;
             frameStats.submitWaitNs += submitWait;
         }
+#ifdef VP_TERRAIN_DRAW
+        vpRecordDrawLoad(&frameStats, load, end - before);
+#endif
         if (vpRecordFrame(&frameStats, end, end - before, pacer.waitNs + submitWait))
             reportFrames(&frameStats);
         if (stockPacing) return;

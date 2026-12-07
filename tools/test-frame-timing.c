@@ -249,13 +249,23 @@ int main(void)
     assert(stats.overBudget == 0 && stats.count == 600 && stats.swapNs == 1200000000 && stats.waitNs == 1800000000);
     assert(stats.workNs == 600 * (VP_FRAME_NS - 5000000) && !stats.swapHitches && !stats.workHitches);
     vpResetFrameStats(&stats, now);
+    vpRecordDrawLoad(&stats, (VpDrawLoad){2, 15, 0}, 42000000);
     vpRecordFrame(&stats, now += 54000000, 42000000, 1000000);
+    assert(stats.peakSwapEndNs == now);
+    vpRecordDrawLoad(&stats, (VpDrawLoad){1, 6, 0}, 10000000);
     vpRecordFrame(&stats, now += 111000000, 10000000, 2000000);
+    vpRecordDrawLoad(&stats, (VpDrawLoad){2, 9, 1}, 8000000); // 8 ms is normal
     vpRecordFrame(&stats, now += 30000000, 3000000, 19000000);
+    assert(stats.slowLoad.batches == 3 && stats.slowLoad.indices == 21 && !stats.slowLoad.fallback);
+    assert(stats.normalLoad.batches == 2 && stats.normalLoad.indices == 9 && stats.normalLoad.fallback == 1);
+    assert(stats.longestSlowRun == 2 && stats.slowRun == 0 && stats.slowWorkNs == 110000000);
+    assert(stats.peakSwapNs == 42000000 && stats.peakSwapEndNs == now - 141000000);
     assert(stats.swapHitches == 1 && stats.workHitches == 1 && stats.pacingHitches == 1);
     assert(stats.over25ms == 3 && stats.over50ms == 2 && stats.over100ms == 1 && stats.swapOver8ms == 2);
     vpResetFrameStats(&stats, 0);
+    vpRecordDrawLoad(&stats, (VpDrawLoad){1, 9, 0}, 18000000); // Baseline
     assert(!stats.count && !stats.workNs && !stats.over50ms);
+    assert(!stats.slowLoad.batches && !stats.normalLoad.indices && !stats.longestSlowRun && !stats.peakSwapEndNs);
     vpRecordFrame(&stats, now, 0, 0);
     for (int i = 100; i > 0; i--) vpRecordFrame(&stats, now += i * 1000000, 0, 0);
     qsort(stats.intervals, stats.count, sizeof(stats.intervals[0]), vpCompareInterval);

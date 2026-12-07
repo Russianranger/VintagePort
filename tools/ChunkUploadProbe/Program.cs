@@ -88,9 +88,9 @@ var stdout = Console.Out;
 using var telemetry = new StringWriter();
 Console.SetOut(telemetry);
 int frameCount = 0;
-void Next()
+void Next(float dt = 1f / 60)
 {
-    update(1f / 60);
+    update(dt);
     frameCount++;
     Check(!locks.Any(Monitor.IsEntered), "monitor leaked across frames");
 }
@@ -161,7 +161,7 @@ CheckReport(("uptimeMs", 110000), ("intervalMs", 10000), ("budgetUs", stock ? 0 
     ("frames", frameCount), ("uploads", 12), ("priorityUploads", 3), ("queuedPeak", 10),
     ("priorityPeak", 3), ("dirtyPeak", 1), ("uploadUs", 20250), ("maxUploadUs", 2000),
     ("sorts", 2), ("sortUs", Fake.Recalcs * 10), ("maxSortUs", 70),
-    ("batchUs", 22250 + Fake.Recalcs * 10), ("maxBatchUs", stock ? 20070 : 2070));
+    ("batchUs", 22250 + Fake.Recalcs * 10), ("maxBatchUs", stock ? 20070 : 2070), ("reducedBatches", 0));
 
 // Bypass the probe's own checks while measuring the idle hot path.
 long allocated = GC.GetAllocatedBytesForCurrentThread();
@@ -172,7 +172,62 @@ Next();
 CheckReport(("uptimeMs", 120000), ("intervalMs", 10000), ("frames", 1001), ("uploads", 0),
     ("priorityUploads", 0), ("queuedPeak", 0), ("priorityPeak", 0), ("dirtyPeak", 0),
     ("uploadUs", 0), ("maxUploadUs", 0), ("sorts", 0), ("sortUs", 0), ("maxSortUs", 0),
-    ("batchUs", 0), ("maxBatchUs", 0));
+    ("batchUs", 0), ("maxBatchUs", 0), ("reducedBatches", 0));
+
+// At 0.4 ms per mesh, a slow frame fits two normal uploads, a recovered frame fits four.
+Fake.Cost = Stopwatch.Frequency / 2500;
+Fake.Uploads.Clear();
+for (int i = 0; i < 8; i++) Enqueue(normal, 30 + i);
+Next(0.021f);
+Check(Fake.Uploads.Count == (stock ? 8 : 2), "normal queue ignored slow frame");
+Next(0.020f);
+Check(Fake.Uploads.Count == (stock ? 8 : 6), "full budget did not return immediately");
+Next(0.025f);
+Check(Fake.Uploads.SequenceEqual(Enumerable.Range(30, 8)), "adaptive schedule changed order");
+
+// Priority edits retain their allowance. The first eligible normal mesh still makes
+// progress when those edits have consumed more than the reduced deadline.
+Fake.Uploads.Clear();
+for (int i = 0; i < 3; i++) Enqueue(priority, 40 + i);
+Field(manager, "processPrioQueue").SetValue(manager, true);
+for (int i = 0; i < 4; i++) Enqueue(normal, 43 + i);
+Next(0.030f);
+Check(Fake.Uploads.SequenceEqual(Enumerable.Range(40, stock ? 7 : 4)), "slow frame priority or progress");
+Next();
+Check(Fake.Uploads.SequenceEqual(Enumerable.Range(40, 7)), "deferred meshes not resumed");
+Fake.Now = 130 * Stopwatch.Frequency;
+Next();
+CheckReport(("uploads", 15), ("priorityUploads", 3), ("reducedBatches", stock ? 0 : 3));
+
+// At the large-backlog threshold a full batch handles three or four meshes,
+// depending on whether this batch also refreshed the sort order.
+Fake.Uploads.Clear();
+for (int i = 0; i < 64; i++) Enqueue(normal, 50 + i);
+Next(0.030f);
+Check(stock ? Fake.Uploads.Count == 64 : Fake.Uploads.Count is 3 or 4, "loading backlog throttled");
+for (int i = 0; i < 50; i++) Next();
+Check(Fake.Uploads.SequenceEqual(Enumerable.Range(50, 64)), "loading backlog lost meshes");
+Check(Fake.Notifications == 91 && Fake.Disposals == 1, "callback or disposal imbalance after slow frames");
+Fake.Now = 140 * Stopwatch.Frequency;
+Next();
+CheckReport(("uploads", 64), ("queuedPeak", 64), ("reducedBatches", 0));
+
+// Replay the peak in-world queue depth under sustained pressure. Even when each
+// mesh exceeds the short allowance, only the stock singleton delay can stall it.
+Fake.Uploads.Clear();
+Fake.Cost = Stopwatch.Frequency / 1250;
+for (int i = 0; i < 47; i++) Enqueue(normal, 120 + i);
+for (int i = 1; i <= 46; i++)
+{
+    Next(0.025f);
+    Check(Fake.Uploads.Count == (stock ? 47 : i), "no progress under sustained pressure");
+}
+for (int i = 0; i < 15; i++) Next(0.025f);
+Check(Fake.Uploads.SequenceEqual(Enumerable.Range(120, 47)), "tail of sustained backlog stranded");
+Check(chunks.All(c => Field(c, "queuedForUpload").GetValue(c) is false), "queued flag still set after drain");
+Fake.Now = 150 * Stopwatch.Frequency;
+Next();
+CheckReport(("uploads", 47), ("queuedPeak", 47), ("reducedBatches", stock ? 0 : 46));
 Console.SetOut(stdout);
 Console.WriteLine($"PASS  Chunk uploads (stock={stock}), scheduling, telemetry and idle allocations.");
 

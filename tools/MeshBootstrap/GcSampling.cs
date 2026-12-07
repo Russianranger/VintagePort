@@ -2,11 +2,12 @@ using System.Diagnostics;
 
 namespace VintagePort;
 
-// Use cumulative runtime counters only. No forced collections, heap walks or
-// work on the render thread. Some Mono builds expose fewer counters than CoreCLR.
+// Counters only by default. Isolate the potentially blocking Mono heap query
+// behind a one-launch comparison so all other sampling stays identical.
 internal sealed class GcSampling : IDisposable
 {
     private readonly Timer timer;
+    private readonly bool sampleHeap = Environment.GetEnvironmentVariable("VINTAGEPORT_SAMPLE_HEAP") == "1";
     private Snapshot last;
     private int busy;
     private volatile bool stopped;
@@ -62,9 +63,18 @@ internal sealed class GcSampling : IDisposable
         if (stopped || Interlocked.Exchange(ref busy, 1) != 0) return;
         try
         {
+            long begin = Stopwatch.GetTimestamp();
             var s = Read();
+            long afterCounters = Stopwatch.GetTimestamp();
             if (stopped) return;
-            Console.WriteLine($"VintagePort gc uptimeMs={s.Ms} intervalMs={s.Ms - last.Ms} heapBytes={GC.GetTotalMemory(false)} allocatedBytes={Delta(s.Allocated, last.Allocated)} gen0={Delta(s.Gen0, last.Gen0)} gen1={Delta(s.Gen1, last.Gen1)} gen2={Delta(s.Gen2, last.Gen2)} pauseUs={Delta(s.PauseUs, last.PauseUs)}");
+            long heap = -1, heapUs = -1;
+            if (sampleHeap)
+            {
+                heap = GC.GetTotalMemory(forceFullCollection: false);
+                heapUs = Stopwatch.GetElapsedTime(afterCounters).Ticks / 10;
+            }
+            long countersUs = Stopwatch.GetElapsedTime(begin, afterCounters).Ticks / 10;
+            Console.WriteLine($"VintagePort gc uptimeMs={s.Ms} intervalMs={s.Ms - last.Ms} heapBytes={heap} counterReadUs={countersUs} heapReadUs={heapUs} terrainSavedMiB={TerrainBuffers.SavedMiB} allocatedBytes={Delta(s.Allocated, last.Allocated)} gen0={Delta(s.Gen0, last.Gen0)} gen1={Delta(s.Gen1, last.Gen1)} gen2={Delta(s.Gen2, last.Gen2)} pauseUs={Delta(s.PauseUs, last.PauseUs)}");
             last = s;
         }
         catch (Exception error)

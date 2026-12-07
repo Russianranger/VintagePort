@@ -1,6 +1,7 @@
 #ifndef VINTAGEPORT_FRAME_TIMING_H
 #define VINTAGEPORT_FRAME_TIMING_H
 
+#include "terrain_draw.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -71,6 +72,9 @@ typedef struct {
     unsigned over50ms, over100ms, swapOver8ms, swapHitches, workHitches, pacingHitches;
     unsigned fenceSamples, fencePendingReturn, fencePendingNext, fenceExpired, fenceErrors;
     unsigned fenceSlowSamples, fenceSlowPending;
+    VpDrawLoad normalLoad, slowLoad;
+    unsigned slowRun, longestSlowRun;
+    int64_t peakSwapNs, peakSwapEndNs, slowWorkNs;
     int64_t intervals[VP_FRAME_SAMPLES], swaps[VP_FRAME_SAMPLES], work[VP_FRAME_SAMPLES];
 } VpFrameStats;
 
@@ -79,6 +83,17 @@ static inline void vpResetFrameStats(VpFrameStats *s, int64_t start)
 {
     memset(s, 0, offsetof(VpFrameStats, intervals));
     s->last = s->start = start;
+}
+
+// Pair intercepted draw volume with the same frame's swap. The GPU may still
+// be processing earlier frames, so this is correlation, not execution time.
+static inline void vpRecordDrawLoad(VpFrameStats *s, VpDrawLoad load, int64_t swapNs)
+{
+    if (!s->last) return;
+    VpDrawLoad *group = swapNs > 8000000 ? &s->slowLoad : &s->normalLoad;
+    group->batches += load.batches;
+    group->indices += load.indices;
+    group->fallback += load.fallback;
 }
 
 // Sample actual swap-to-swap intervals. The pacing wait after the previous
@@ -102,7 +117,15 @@ static inline bool vpRecordFrame(VpFrameStats *s, int64_t now, int64_t swapNs, i
     s->waitNs += waitNs;
     s->overBudget += interval > VP_FRAME_NS;
     s->under10ms += interval < 10000000;
-    s->swapOver8ms += swapNs > 8000000;
+    if (swapNs > s->peakSwapNs) {
+        s->peakSwapNs = swapNs;
+        s->peakSwapEndNs = now;
+    }
+    if (swapNs > 8000000) {
+        s->swapOver8ms++;
+        s->slowWorkNs += work;
+        if (++s->slowRun > s->longestSlowRun) s->longestSlowRun = s->slowRun;
+    } else s->slowRun = 0;
     s->over50ms += interval > 50000000;
     s->over100ms += interval > 100000000;
     if (interval > 25000000) {

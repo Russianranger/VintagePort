@@ -7,7 +7,7 @@ client=$(realpath -- "${1:?Pass the extracted Vintage Story 1.22.7 Linux client 
 input=$(realpath -- "${2:-$here/../../app/src/main/assets/touchcontroller.tgz}")
 runtime=${DOTNET_RUNTIME:-dotnet}
 stock=034283e7e9d98eae45ee63005576fd89badc3c995b531cc4c3fe46f3eb2d3296
-patched=52efc5cb90e559adfa1a31e92abba78879a550e8681ec256c658d87e6633ec0b
+patched=329781725749f8bb9ea9e4aba1def651ee991775df9d38ac2350d95a9bfb6e5c
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
@@ -21,7 +21,7 @@ rt=$("$runtime" --list-runtimes | sed -nE 's/^Microsoft.NETCore.App (10\.[^ ]+) 
 test -n "$rt" || { echo "A .NET 10 runtime is required" >&2; exit 1; }
 refs=()
 for file in "$rt"/*.dll VintagestoryAPI.dll; do refs+=("-r:$file"); done
-dotnet "$sdk/Roslyn/bincore/csc.dll" -nologo -nostdlib -optimize+ -out:Vintagestory.dll "${refs[@]}" "$here/Program.cs"
+dotnet "$sdk/Roslyn/bincore/csc.dll" -nologo -nostdlib -optimize+ -out:Vintagestory.dll "${refs[@]}" "$here/Program.cs" "$here/TerrainClones.cs"
 
 # Separate processes ensure that an earlier assembly binding cannot mask a bad preload.
 export DOTNET_TieredCompilation=0

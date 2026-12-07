@@ -23,6 +23,10 @@ public class GraphicsReportTest {
                 + "VintagePort detail handbook=close paused=0 dispatchUs=1700\nVintagePort phases gameFrames=525\n"
                 + "VintagePort simulation ticks=300 totalUs=8123\nVintagePort device gcPauseMaxUs=291\n"
                 + "VintagePort detail token=secret\nVintagePort phases password=secret\nVintagePort simulation username=secret\n"
+                + "VintagePort handbook event=open frameUs=75000\nVintagePort handbook token=secret\n"
+                + "VintagePort terrain opaqueUs=34515\nVintagePort terrain password=secret\n"
+                + "VintagePort present slowIndices=1600\nVintagePort present useruid=secret\n"
+                + "VintagePort gc heapBytes=-1 heapReadUs=-1 counterReadUs=28\n"
                 + "VintagePort gc pauseUs=3800\nVintagePort chunks maxUploadUs=3250\n"
                 + "VintagePort drops two-sided\nVintagePort render skipping inactive uniforms\n"
                 + "VintagePort startup failed stage=client error=TypeInitializationException site=LoggerBase..cctor\n"
@@ -39,6 +43,7 @@ public class GraphicsReportTest {
             for (String value : new String[] {"mode=on", "cpuPct=201.5", "thermalStatus=2", "fps=59.60",
                     "gpuTailMs=unavailable", "direct=15", "active cached", "42/game/58.8", "renderTid=42", "gpuFenceSamples=46",
                     "handbook=close paused=0 dispatchUs=1700", "gameFrames=525", "ticks=300 totalUs=8123", "gcPauseMaxUs=291",
+                    "event=open frameUs=75000", "opaqueUs=34515", "slowIndices=1600", "heapReadUs=-1 counterReadUs=28",
                     "site=LoggerBase..cctor", "pauseUs=3800", "maxUploadUs=3250", "drops two-sided", "skipping inactive uniforms"}) assertTrue(value, stats.contains(value));
             assertFalse(stats.contains("secret"));
             assertFalse(stats.contains("unrelated"));
@@ -50,7 +55,7 @@ public class GraphicsReportTest {
         File home = files.newFolder(), game = files.newFolder(), report = files.newFile();
         String head = "VintagePort mesh accounting active generated\n";
         String tail = "VintagePort frames swapHitches=17\n";
-        String log = head + "VintagePort threads secret" + "x".repeat(800_000)
+        String log = head + "VintagePort threads secret" + "x".repeat(2_150_000)
                 + " token=hidden VintagePort gc secret\n" + tail;
         Files.write(new File(home, "vintageport-runtime.log").toPath(), log.getBytes(StandardCharsets.UTF_8));
         try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(report))) {

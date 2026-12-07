@@ -47,7 +47,11 @@ final class GraphicsReport {
                 + "phases sums managed wall time in microseconds outside SwapBuffers. detail highlights long intervals and handbook transitions.\n"
                 + "dispatchUs includes input. setupUs includes game waits. updateUs includes the client tick. simulation is concurrent server work.\n"
                 + "Device gcPauseUs measures time managed threads were fully stopped. gcPauseMaxEndMs is uptime at the longest stop's end.\n"
-                + "GC heapBytes is a snapshot. Allocation, collection and pause counters are deltas. -1 means unavailable.\n"
+                + "GC heapBytes and heapReadUs are -1 unless the one-launch heap test was requested. counterReadUs times the other counters.\n"
+                + "Allocation, collection and pause counters are deltas. terrainSavedMiB is cumulative. -1 means unavailable.\n"
+                + "Handbook frameUs includes presentation. readFrames excludes transitions. Allocation includes other render-thread work through close.\n"
+                + "Terrain totals measure CPU-side wall time, including waits. maxPass is zero-based in the order of the six pass fields.\n"
+                + "Present groups the frames record by swap duration (slow >8 ms). Indices exclude fallback batches and unhooked draws.\n"
                 + "Chunk upload, sort and batch times are microseconds. Batches include sorting and uploads. Peaks are per interval.\n");
         File[] files = {
                 new File(game, ShaderCompatibility.REPORT_NAME), new File(home, "vintageport-runtime.log"),
@@ -71,7 +75,8 @@ final class GraphicsReport {
                             || line.startsWith("VintagePort draws ") || line.startsWith("VintagePort mesh ")
                             || line.startsWith("VintagePort threads ") || line.startsWith("VintagePort gc ")
                             || line.startsWith("VintagePort phases ") || line.startsWith("VintagePort detail ")
-                            || line.startsWith("VintagePort simulation ")
+                            || line.startsWith("VintagePort simulation ") || line.startsWith("VintagePort handbook ")
+                            || line.startsWith("VintagePort terrain ") || line.startsWith("VintagePort present ")
                             || line.startsWith("VintagePort chunks ") || line.startsWith("VintagePort drops ")
                             || line.startsWith("VintagePort render ") || line.startsWith("VintagePort performance ")
                             || line.startsWith("VintagePort startup ") || line.startsWith("[middle of log omitted]"))
@@ -87,7 +92,7 @@ final class GraphicsReport {
         StringBuilder result = new StringBuilder();
         try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
             long length = input.length();
-            int tail = file.getName().equals("vintageport-runtime.log") ? 2 * SAMPLE : SAMPLE;
+            int tail = file.getName().equals("vintageport-runtime.log") ? 7 * SAMPLE : SAMPLE;
             if (length <= SAMPLE + tail) {
                 sample(input, (int) length, result, false, false);
             } else {

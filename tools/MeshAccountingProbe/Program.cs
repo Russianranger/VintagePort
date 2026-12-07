@@ -16,6 +16,7 @@ public class RendererStub : DispatchProxy
     protected override object Invoke(MethodInfo method, object[] args) => method.Name switch
     {
         "get_Render" => Render,
+        "get_ElapsedMilliseconds" => 1L,
         "AllocateEmptyMesh" or "UpdateChunkMesh" or "DeleteMesh" => null,
         _ => throw new NotSupportedException(method.Name)
     };
@@ -39,7 +40,7 @@ internal static class Program
             throw new InvalidDataException($"Wrong API loaded from {path}: {hash}");
 
         bool optimized = args[1] == "optimized";
-        var expectedId = new Guid(optimized ? "80622bdc-1a38-42c6-af12-7ab17ceadcb6" : "83c0addd-72c9-42ba-a23e-5e05fe098ba0");
+        var expectedId = new Guid(optimized ? "96045dd5-de54-436f-b492-76c2055f2459" : "83c0addd-72c9-42ba-a23e-5e05fe098ba0");
         bool update = typeof(MeshDataPool).GetMethod("VintagePortUpdateFragmentation",
             BindingFlags.Instance | BindingFlags.NonPublic) != null;
         if (assembly.ManifestModule.ModuleVersionId != expectedId || update != optimized || Assembly.Load("VintagestoryAPI") != assembly)
@@ -73,6 +74,7 @@ internal static class Program
                 throw new InvalidDataException("The launcher must be independent of the game API.");
             if (args[2] == "order" && AppContext.GetData("Probe.ApiBeforeController") is not true)
                 throw new InvalidDataException("TouchController loaded before selecting the API.");
+            TerrainClones.Check(optimized && Environment.GetEnvironmentVariable("VINTAGEPORT_STOCK_RENDER") != "1");
             if (Vintagestory.API.Config.GamePaths.Binaries != AppContext.BaseDirectory)
                 throw new InvalidDataException("Game binaries moved outside the application directory.");
         }

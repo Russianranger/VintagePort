@@ -21,7 +21,8 @@ internal static class ChunkUploads
         var normalTest = At(0x0299, Code.Ldarg_0);
         var sort = At(0x01c9, Code.Ldarg_0);
         var done = At(0x02bd, Code.Ret);
-        if (!body.InitLocals || body.ExceptionHandlers.Count != 2 ||
+        if (frame.Parameters.Count != 1 || frame.Parameters[0].ParameterType.MetadataType != MetadataType.Single ||
+            !body.InitLocals || body.ExceptionHandlers.Count != 2 ||
             body.ExceptionHandlers.Any(h => h.HandlerType != ExceptionHandlerType.Finally) ||
             At(0x008e, Code.Br).Operand != priorityTest || At(0x01eb, Code.Br).Operand != normalTest ||
             At(0x0070, Code.Ldfld).Operand is not FieldReference { Name: "processPrioQueue" } ||
@@ -40,8 +41,10 @@ internal static class ChunkUploads
         var ticks = new FieldDefinition("vintagePortUploadTicks",
             FieldAttributes.Private | FieldAttributes.Static | FieldAttributes.InitOnly, module.TypeSystem.Int64);
         var skipSort = new FieldDefinition("vintagePortSkipSort", FieldAttributes.Private, module.TypeSystem.Int32);
+        var reduced = new FieldDefinition("vintagePort_reducedBatches", FieldAttributes.Private, module.TypeSystem.Int64);
         manager.Fields.Add(ticks);
         manager.Fields.Add(skipSort);
+        manager.Fields.Add(reduced);
 
         // One opt-out read per process. Use the game's own runtime references and a monotonic clock.
         var init = new MethodDefinition(".cctor", MethodAttributes.Private | MethodAttributes.Static |
@@ -116,13 +119,36 @@ internal static class ChunkUploads
         // never use this sort. Leave vertex limits, queue merging and singleton delay intact.
         var startLoop = At(0x01eb, Code.Br);
         var refresh = il.Create(OpCodes.Ldarg_0);
+        var checkSort = il.Create(OpCodes.Ldarg_0);
         Before(sort,
             il.Create(OpCodes.Ldloc, deadline),
             il.Create(OpCodes.Brfalse, sort),
             il.Create(OpCodes.Ldloc_3),
             il.Create(OpCodes.Ldc_I4_2),
             il.Create(OpCodes.Blt, startLoop),
+            // OnBeforeFrame receives the render delta in seconds, even after idle frames.
+            // Over 20 ms, halve the normal batch allowance for this frame only. Keep the
+            // original start so priority work still counts. The first normal item can
+            // always finish. Large loading backlogs (64+) retain full throughput.
+            il.Create(OpCodes.Ldarg_1),
+            il.Create(OpCodes.Ldc_R4, 0.020f),
+            il.Create(OpCodes.Ble_Un, checkSort),
+            il.Create(OpCodes.Ldloc_3),
+            il.Create(OpCodes.Ldc_I4, 64),
+            il.Create(OpCodes.Bge, checkSort),
+            il.Create(OpCodes.Ldloc, frameStart),
+            il.Create(OpCodes.Ldsfld, ticks),
+            il.Create(OpCodes.Ldc_I4_1),
+            il.Create(OpCodes.Shr),
+            il.Create(OpCodes.Add),
+            il.Create(OpCodes.Stloc, deadline),
             il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Dup),
+            il.Create(OpCodes.Ldfld, reduced),
+            il.Create(OpCodes.Ldc_I8, 1L),
+            il.Create(OpCodes.Add),
+            il.Create(OpCodes.Stfld, reduced),
+            checkSort,
             il.Create(OpCodes.Ldfld, skipSort),
             il.Create(OpCodes.Brfalse, refresh),
             il.Create(OpCodes.Ldarg_0),
@@ -135,13 +161,13 @@ internal static class ChunkUploads
             refresh,
             il.Create(OpCodes.Ldc_I4_3),
             il.Create(OpCodes.Stfld, skipSort));
-        AddTelemetry(frame, byOffset, frameStart, ticks, frequency, timestamp, members);
+        AddTelemetry(frame, byOffset, frameStart, ticks, reduced, frequency, timestamp, members);
     }
 
     // Counters belong to one world's render thread. No extra queue walks, synchronization,
     // strings, or boxed values on the hot path. Both schedulers use the same measurements.
     private static void AddTelemetry(MethodDefinition frame, Dictionary<int, Instruction> code,
-        VariableDefinition frameStart, FieldDefinition budget, FieldReference frequency,
+        VariableDefinition frameStart, FieldDefinition budget, FieldDefinition reduced, FieldReference frequency,
         MethodReference timestamp, MemberReference[] members)
     {
         var manager = frame.DeclaringType;
@@ -171,6 +197,7 @@ internal static class ChunkUploads
         var sortMax = Counter("maxSortUs", 1000000);
         var batchTime = Counter("batchUs", 1000000);
         var batchMax = Counter("maxBatchUs", 1000000);
+        counters.Add(("reducedBatches", reduced, 0));
         var start = new FieldDefinition("vintagePortChunkStart", FieldAttributes.Private, types.Int64);
         manager.Fields.Add(start);
 

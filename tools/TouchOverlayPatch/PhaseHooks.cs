@@ -11,8 +11,13 @@ internal static class PhaseHooks
     {
         // The startup assembly is already loaded. Use the client's own core
         // type references, not those of the .NET 8 build host.
-        var assembly = AssemblyNameReference.Parse(typeof(FramePhases).Assembly.FullName!);
-        module.AssemblyReferences.Add(assembly);
+        var identity = typeof(FramePhases).Assembly.GetName();
+        var assembly = module.AssemblyReferences.SingleOrDefault(a => a.Name == identity.Name);
+        if (assembly == null)
+        {
+            assembly = AssemblyNameReference.Parse(identity.FullName!);
+            module.AssemblyReferences.Add(assembly);
+        }
         var helper = new TypeReference("VintagePort", nameof(FramePhases), module, assembly);
         var stock = new FieldReference(nameof(FramePhases.Stock), module.TypeSystem.Boolean, helper);
         MethodReference Hook(string name, params TypeReference[] args)
@@ -67,6 +72,27 @@ internal static class PhaseHooks
             il.InsertBefore(first, il.Create(open ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0));
             il.InsertBefore(first, il.Create(OpCodes.Call, Hook(nameof(FramePhases.Dialog),
                 module.TypeSystem.Object, module.TypeSystem.Boolean)));
+        }
+
+        // Exact 1.22.7 companion, with one non-overlapping Use/Stop pair
+        // per timed pass. Never instrument inside the per-pool draw loops.
+        int pass = 0;
+        foreach (var (name, expected) in new[] { ("RenderOpaque", 3), ("RenderOIT", 2), ("RenderAfterOIT", 1) })
+        {
+            var method = Method(Client + "ChunkRenderer", name);
+            var boundaries = method.Body.Instructions.Where(i => i.Operand is MethodReference m &&
+                m.DeclaringType.Name == "ShaderProgramBase" && m.Name is "Use" or "Stop").ToArray();
+            if (boundaries.Length != 2 * expected || boundaries.Where((op, n) =>
+                ((MethodReference)op.Operand).Name != (n % 2 == 0 ? "Use" : "Stop")).Any())
+                throw new InvalidDataException("Unexpected terrain shader boundaries in " + name);
+            il = method.Body.GetILProcessor();
+            for (int i = 0; i < boundaries.Length; i += 2)
+            {
+                il.InsertBefore(boundaries[i], il.Create(OpCodes.Call, Hook(nameof(FramePhases.BeginTerrain))));
+                var id = il.Create(OpCodes.Ldc_I4, pass++);
+                il.InsertAfter(boundaries[i + 1], id);
+                il.InsertAfter(id, il.Create(OpCodes.Call, Hook(nameof(FramePhases.EndTerrain), module.TypeSystem.Int32)));
+            }
         }
 
         var server = Method("Vintagestory.Server.ServerMain", "Process");

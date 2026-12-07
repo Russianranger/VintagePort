@@ -5,6 +5,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.ScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -46,7 +48,18 @@ public final class DiagnosticsActivity extends AppCompatActivity {
         progress = new TextView(this);
         progress.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         column.addView(progress);
-        setContentView(column);
+        if (!dirs.isPreview()) {
+            CheckBox heap = new CheckBox(this);
+            heap.setText("Measure heap size on the next Stable 1.22.7 launch only. This test may cause stutters.");
+            var settings = getSharedPreferences("launcher", MODE_PRIVATE);
+            heap.setChecked(settings.getBoolean(AppDirs.EXTRA_HEAP_SAMPLE, false));
+            heap.setOnCheckedChangeListener((button, enabled) ->
+                    settings.edit().putBoolean(AppDirs.EXTRA_HEAP_SAMPLE, enabled).apply());
+            column.addView(heap);
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(column);
+        setContentView(scroll);
     }
 
     private void exportTo(Uri destination) {

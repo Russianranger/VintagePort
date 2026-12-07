@@ -29,6 +29,7 @@ if ((long)pause.Invoke(null, new object[] { true }) != -1 ||
     Delta(10, 12) != -1 || Delta(10, 10) != 0 || Delta(99, 10) != 89)
     throw new Exception("A missing or reset counter must never look like a measured pause.");
 
+bool heapEnabled = Environment.GetEnvironmentVariable("VINTAGEPORT_SAMPLE_HEAP") == "1";
 var original = Console.Out;
 using var log = new Capture();
 Console.SetOut(log);
@@ -51,7 +52,9 @@ try
         long interval = fields["intervalMs"];
         long now = (long)(Stopwatch.GetTimestamp() * (1000.0 / Stopwatch.Frequency));
         if (interval < 9500 || interval > 15000 || Math.Abs(clock.ElapsedMilliseconds - interval) > 1000 ||
-            Math.Abs(now - fields["uptimeMs"]) > 1000 || fields["heapBytes"] < size ||
+            Math.Abs(now - fields["uptimeMs"]) > 1000 || fields["counterReadUs"] < 0 || fields["terrainSavedMiB"] != 0 ||
+            (heapEnabled ? fields["heapBytes"] < size || fields["heapReadUs"] < 0 :
+                fields["heapBytes"] != -1 || fields["heapReadUs"] != -1) ||
             fields["allocatedBytes"] < size * 0.95 || fields["gen0"] < 2 || fields["gen1"] < 1 ||
             fields["gen2"] < 1 || fields["pauseUs"] <= 0 || fields["pauseUs"] > interval * 1000)
             throw new Exception("Unexpected GC counters or interval: " + line);

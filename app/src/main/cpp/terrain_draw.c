@@ -27,6 +27,7 @@ typedef struct {
     Draw draw;
     PFNGLGETINTEGERVPROC getInteger;
     const char* extension;
+    VpDrawLoad load;
 } DrawApi;
 
 // GLFW creates EGL windows on the main thread with the same backend resolver.
@@ -74,8 +75,21 @@ static void loadApi(_GLFWwindow* window, unsigned serial)
 
 enum Path { DIRECT, NATIVE, STOCK };
 
-static void recordDraw(enum Path path)
+// Drain once at presentation. Context changes replace the thread-local API
+// and its partial frame. This adds no GL queries or per-draw clock reads.
+VpDrawLoad vpTakeDrawLoad(_GLFWwindow* window)
 {
+    if (api.window != window) return (VpDrawLoad){0};
+    VpDrawLoad result = api.load;
+    api.load = (VpDrawLoad){0};
+    return result;
+}
+
+static void recordDraw(enum Path path, unsigned indices)
+{
+    ++api.load.batches;
+    api.load.indices += indices;
+    api.load.fallback += path == STOCK;
     static __thread unsigned long long calls[3];
     static __thread time_t nextReport;
     ++calls[path];
@@ -125,16 +139,16 @@ static void drawRanges(GLenum mode, const int* counts, GLenum type,
 
     if (contiguous) {
         api.draw(mode, total, type, (const void*)first);
-        recordDraw(DIRECT);
+        recordDraw(DIRECT, total);
     } else {
         api.native(mode, counts, type, offsets, groups);
-        recordDraw(NATIVE);
+        recordDraw(NATIVE, total);
     }
     return;
 
 fallback:
     api.stock(mode, counts, type, offsets, groups);
-    recordDraw(STOCK);
+    recordDraw(STOCK, 0);
 }
 
 static GLFWglproc resolveDraw(const char* name)

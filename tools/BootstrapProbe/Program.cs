@@ -17,7 +17,7 @@ if (entry.GetName().Name != "VintagePort.Mesh" || entry.EntryPoint?.DeclaringTyp
     throw new InvalidOperationException("The runtime bypassed the mesh startup shim.");
 var api = Assembly.Load("VintagestoryAPI");
 bool optimized = Environment.GetEnvironmentVariable("VINTAGEPORT_STOCK_MESH") != "1";
-var expectedId = new Guid(optimized ? "80622bdc-1a38-42c6-af12-7ab17ceadcb6" : "83c0addd-72c9-42ba-a23e-5e05fe098ba0");
+var expectedId = new Guid(optimized ? "96045dd5-de54-436f-b492-76c2055f2459" : "83c0addd-72c9-42ba-a23e-5e05fe098ba0");
 var poolType = api.GetType("Vintagestory.API.Client.MeshDataPool", true)!;
 if (api.ManifestModule.ModuleVersionId != expectedId ||
     (poolType.GetMethod("VintagePortUpdateFragmentation", BindingFlags.Instance | BindingFlags.NonPublic) != null) != optimized)
@@ -60,7 +60,16 @@ Console.WriteLine("PASS  Verified startup, opaque and topsoil continuity, and la
 var hookMethods = image.Types.SelectMany(t => t.Methods).Where(m => m.HasBody &&
     m.Body.Instructions.Any(i => i.Operand is MemberReference r &&
         r.DeclaringType?.FullName == "VintagePort.FramePhases")).ToArray();
-if (hookMethods.Length != 8)
+var markers = hookMethods.Where(m => m.DeclaringType.Name == "ChunkRenderer")
+    .OrderBy(m => m.Name switch { "RenderOpaque" => 0, "RenderOIT" => 1, "RenderAfterOIT" => 2, _ => 3 })
+    .SelectMany(m => m.Body.Instructions).Where(i => i.Operand is MethodReference mr &&
+        mr.DeclaringType.FullName == "VintagePort.FramePhases").ToArray();
+if (markers.Length != 12 || markers.Where((i, n) => n % 2 == 0
+        ? ((MethodReference)i.Operand).Name != "BeginTerrain" || i.Next.Operand is not MethodReference { Name: "Use" }
+        : ((MethodReference)i.Operand).Name != "EndTerrain" || (int)i.Previous.Operand != n / 2 ||
+            i.Previous.Previous.Operand is not MethodReference { Name: "Stop" }).Any())
+    throw new InvalidOperationException("Pass timing lost a shader boundary.");
+if (hookMethods.Length != 11)
     throw new InvalidOperationException("Unexpected phase hook count " + hookMethods.Length);
 foreach (var method in hookMethods)
     RuntimeHelpers.PrepareMethod(renderer.ManifestModule.ResolveMethod(method.MetadataToken.ToInt32())!.MethodHandle);
@@ -71,6 +80,8 @@ var reset = Hook<Action>("AfterSwap");
 var start = Hook<Action>("EnterFrame");
 var client = Hook<Action<bool>>("EnterClient");
 var update = Hook<Action>("AfterUpdate");
+var beginPass = Hook<Action>("BeginTerrain");
+var endPass = Hook<Action<int>>("EndTerrain");
 var world = Hook<Action>("AfterWorld");
 var tasks = Hook<Action>("AfterTasks");
 var blit = Hook<Action>("AfterBlit");
@@ -82,6 +93,7 @@ void PlayFrame()
     start();
     client(false);
     update();
+    for (int id = 0; id < 6; id++) { beginPass(); endPass(id); }
     world();
     tasks();
     blit();
@@ -108,6 +120,9 @@ try
     start();
     client(true);
     update();
+    beginPass();
+    Thread.Sleep(5);
+    endPass(3);
     world();
     tasks();
     blit();
@@ -132,6 +147,10 @@ var opened = lines.Single(l => l.Contains("handbook=open"));
 long Number(string line, string key) => long.Parse(line.Split(' ').Single(s => s.StartsWith(key + "=")).Split('=')[1]);
 var sum = new[] { "dispatch", "setup", "update", "world", "tasks", "composition", "gui" }
     .Sum(label => Number(opened, label + "Us"));
+var terrain = lines.Single(l => l.StartsWith("VintagePort terrain "));
+if (Number(terrain, "passes") != 1103 * 6 + 1 || Number(terrain, "liquidUs") < 4000 ||
+    Number(terrain, "maxPassUs") < 4000 || Number(terrain, "maxPassEndMs") <= 0)
+    throw new Exception("Unexpected terrain pass attribution " + terrain);
 var summary = lines.Single(l => l.StartsWith("VintagePort phases "));
 if (!opened.Contains("paused=1") || Number(opened,"dispatchUs") < 100000 ||
     Math.Abs(Number(opened,"workUs") - sum) > 7 || !lines.Any(l => l.Contains("handbook=close")) ||
